@@ -70,7 +70,7 @@ header .model svg{width:16px;height:16px;opacity:.6}
 
 /* chat */
 #thread{max-width:780px;width:100%;margin:0 auto;padding:8px 14px 10px;display:flex;flex-direction:column;gap:18px}
-.row{display:flex;flex-direction:column}
+.row{display:flex;flex-direction:column;content-visibility:auto;contain-intrinsic-size:auto 56px;contain:layout style}
 .row.user{align-items:flex-end}
 .bubble{max-width:85%;background:var(--userbubble);border-radius:22px;padding:10px 16px;white-space:pre-wrap;overflow-wrap:anywhere}
 .asst{display:flex;gap:11px;align-items:flex-start}
@@ -260,7 +260,8 @@ const el = (t, c, x) => { const n = document.createElement(t); if (c) n.classNam
 const ASST_LOGO = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="9"/><path d="M8 12h8M12 8v8"/></svg>';
 
 async function api(path, opts = {}) {
-  const res = await fetch(path, { cache: "no-store", ...opts, headers: { "Content-Type": "application/json", ...(opts.headers || {}) } });
+  const method = (opts.method || "GET").toUpperCase();
+  const res = await fetch(path, { cache: method === "GET" ? "no-cache" : "no-store", ...opts, headers: { "Content-Type": "application/json", ...(opts.headers || {}) } });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
   return data;
@@ -432,16 +433,17 @@ $("#bf-del").addEventListener("click", async () => {
 let allSessions = [];
 function renderSessions(filter = "") {
   const list = $("#slist");
-  list.replaceChildren();
   const f = filter.trim().toLowerCase();
   const items = f ? allSessions.filter((s) => (s.title || "").toLowerCase().includes(f)) : allSessions;
-  if (!items.length) { list.append(el("div", "note", f ? "Eşleşme yok" : "Henüz sohbet yok")); return; }
-  list.append(el("div", "sec", "Sohbetler"));
+  if (!items.length) { list.replaceChildren(el("div", "note", f ? "Eşleşme yok" : "Henüz sohbet yok")); return; }
+  const frag = document.createDocumentFragment();
+  frag.append(el("div", "sec", "Sohbetler"));
   for (const s of items) {
     const b = el("button", "sitem" + (session && session.id === s.id ? " on" : ""), s.title || "(başlıksız)");
     b.addEventListener("click", () => { closeDrawer(); openConvo(s); });
-    list.append(b);
+    frag.append(b);
   }
+  list.replaceChildren(frag);
 }
 async function loadSessions() {
   if (!allSessions.length) $("#slist").replaceChildren(el("div", "note", "Yükleniyor…"));
@@ -454,16 +456,24 @@ $("#search").addEventListener("input", (e) => renderSessions(e.target.value));
 let session = null;     // {id, path, title} or null = new
 let runId = null, controller = null, bubble = null;
 
+let scrollRaf = 0;
 function showHero(on) { $("#hero").hidden = !on; $("#thread").hidden = on; }
-function scrollDown() { const c = $("#chatScroll"); c.scrollTop = c.scrollHeight; }
+function scrollDown(immediate = false) {
+  const c = $("#chatScroll");
+  if (immediate) { if (scrollRaf) { cancelAnimationFrame(scrollRaf); scrollRaf = 0; } c.scrollTop = c.scrollHeight; return; }
+  if (scrollRaf) return;
+  scrollRaf = requestAnimationFrame(() => { scrollRaf = 0; c.scrollTop = c.scrollHeight; });
+}
 
-function addUser(text) { const r = el("div", "row user"); r.append(el("div", "bubble", text)); $("#thread").append(r); scrollDown(); }
-function addAsst() {
+function makeUserRow(text) { const r = el("div", "row user"); r.append(el("div", "bubble", text)); return r; }
+function makeAsstRow() {
   const r = el("div", "row"); const w = el("div", "asst");
   const logo = el("div", "logo"); logo.innerHTML = ASST_LOGO;
-  const text = el("div", "text"); w.append(logo, text); r.append(w); $("#thread").append(r); scrollDown();
-  return text;
+  const text = el("div", "text"); w.append(logo, text); r.append(w);
+  return { row: r, text };
 }
+function addUser(text) { $("#thread").append(makeUserRow(text)); scrollDown(); }
+function addAsst() { const { row, text } = makeAsstRow(); $("#thread").append(row); scrollDown(); return text; }
 function addTool(text, err) { const n = el("div", "tool" + (err ? " err" : ""), text); $("#thread").append(n); scrollDown(); }
 function addNote(text) { const n = el("div", "note", text); $("#thread").append(n); scrollDown(); }
 
@@ -478,12 +488,14 @@ async function openConvo(s) {
   session = s; showHero(false); $("#thread").replaceChildren(addNoteNode("Yükleniyor…"));
   try {
     const msgs = await api(`/api/session?path=${encodeURIComponent(s.path)}`);
-    $("#thread").replaceChildren();
+    const frag = document.createDocumentFragment();
     for (const m of msgs.slice(-150)) {
-      if (m.role === "user") addUser(m.text);
-      else if (m.role === "assistant") { if (m.text.trim()) addAsst().textContent = m.text; }
-      else if (m.role === "tool") addTool(`${m.tool}: ${m.text}`, m.isError);
+      if (m.role === "user") frag.append(makeUserRow(m.text));
+      else if (m.role === "assistant") { if (m.text.trim()) { const a = makeAsstRow(); a.text.textContent = m.text; frag.append(a.row); } }
+      else if (m.role === "tool") frag.append(el("div", "tool" + (m.isError ? " err" : ""), `${m.tool}: ${m.text}`));
     }
+    $("#thread").replaceChildren(frag);
+    scrollDown(true);
     if (!$("#thread").children.length) showHero(false);
   } catch (e) { $("#thread").replaceChildren(addNoteNode(`Yüklenemedi: ${e.message}`)); }
 }
@@ -599,8 +611,22 @@ $("#composer").addEventListener("submit", (e) => {
   const text = $("#prompt").value.trim(); if (!text) return;
   $("#prompt").value = ""; grow(); setBusy(false); void submitPrompt(text);
 });
-function grow() { const t = $("#prompt"); t.style.height = "auto"; t.style.height = `${Math.min(t.scrollHeight, 150)}px`; }
-$("#prompt").addEventListener("input", () => { grow(); if (!controller) $("#sendBtn").disabled = !$("#prompt").value.trim(); });
+let growRaf = 0, singleLine = true;
+const promptEl = $("#prompt"), sendBtnEl = $("#sendBtn");
+function grow() {
+  const v = promptEl.value;
+  if (singleLine && v.length < 28 && !v.includes("\n")) return;
+  if (growRaf) return;
+  growRaf = requestAnimationFrame(() => {
+    growRaf = 0;
+    if (!promptEl.value) { promptEl.style.height = ""; singleLine = true; return; }
+    promptEl.style.height = "auto";
+    const h = Math.min(promptEl.scrollHeight, 150);
+    promptEl.style.height = `${h}px`;
+    singleLine = h <= 42 && !promptEl.value.includes("\n");
+  });
+}
+promptEl.addEventListener("input", () => { grow(); if (!controller) { const d = !promptEl.value.trim(); if (sendBtnEl.disabled !== d) sendBtnEl.disabled = d; } });
 $("#prompt").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); $("#composer").requestSubmit(); } });
 $("#plusBtn").addEventListener("click", () => openFeature("image"));
 

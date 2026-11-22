@@ -74,6 +74,7 @@ function createOrb({ size = 40, color = "#5b8cff", expression = "neutral", follo
 	svg.setAttribute("aria-hidden", "true");
 	svg.classList.add("bot-orb");
 	svg.style.setProperty("--orb", color);
+	const useBlur = size > 40;
 	svg.innerHTML = `
 		<defs>
 			<radialGradient id="${id}b" cx="46%" cy="38%" r="66%">
@@ -91,10 +92,7 @@ function createOrb({ size = 40, color = "#5b8cff", expression = "neutral", follo
 				<stop offset="0" stop-color="#ffffff" stop-opacity="0.75"/>
 				<stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
 			</linearGradient>
-			<filter id="${id}f" x="-50%" y="-50%" width="200%" height="200%">
-				<feGaussianBlur stdDeviation="3.2" result="b"/>
-				<feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
-			</filter>
+			${useBlur ? `<filter id="${id}f" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="3.2" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>` : ""}
 		</defs>
 		<ellipse class="orb-shadow" cx="100" cy="190" rx="48" ry="6" fill="#000" opacity="0.18"/>
 		<path d="M69.1,21.9Q100.0,4.0 130.9,21.9L150.5,33.1Q181.4,51.0 181.4,86.7L181.4,109.3Q181.4,145.0 150.5,162.9L130.9,174.1Q100.0,192.0 69.1,174.1L49.5,162.9Q18.6,145.0 18.6,109.3L18.6,86.7Q18.6,51.0 49.5,33.1Z" fill="url(#${id}b)"/>
@@ -102,7 +100,7 @@ function createOrb({ size = 40, color = "#5b8cff", expression = "neutral", follo
 		<path d="M56,60 C70,34 130,30 148,56 C128,46 80,45 56,60Z" fill="url(#${id}h)" opacity="0.85"/>
 		<ellipse cx="64" cy="64" rx="9" ry="5" fill="#fff" opacity="0.55" transform="rotate(-35 64 64)"/>
 		<path class="orb-rim" d="M69.4,22.7Q100.0,5.0 130.6,22.7L149.9,33.8Q180.5,51.5 180.5,86.8L180.5,109.2Q180.5,144.5 149.9,162.2L130.6,173.3Q100.0,191.0 69.4,173.3L50.1,162.2Q19.5,144.5 19.5,109.2L19.5,86.8Q19.5,51.5 50.1,33.8Z" fill="none" stroke="#fff" stroke-opacity="0.12" stroke-width="1.5"/>
-		<g class="orb-look"><g class="orb-eyes" filter="url(#${id}f)">
+		<g class="orb-look"><g class="orb-eyes"${useBlur ? ` filter="url(#${id}f)"` : ""}>
 			<path class="orb-eye orb-eye-l"/><path class="orb-eye orb-eye-r"/>
 		</g></g>
 		<g class="orb-z" opacity="0"><text x="140" y="44" font-size="20" font-family="-apple-system,sans-serif" fill="#cfe0ff">z</text><text x="154" y="30" font-size="14" font-family="-apple-system,sans-serif" fill="#cfe0ff">z</text></g>`;
@@ -153,11 +151,12 @@ function createOrb({ size = 40, color = "#5b8cff", expression = "neutral", follo
 	set(expression);
 
 	let blinkTimer = null;
+	let unblinkTimer = null;
 	const scheduleBlink = () => {
 		blinkTimer = setTimeout(() => {
-			if (svg.isConnected && !["happy", "sleeping", "sleepy", "wink"].includes(current)) {
+			if (svg.isConnected && !document.hidden && !["happy", "sleeping", "sleepy", "wink"].includes(current)) {
 				eyes.classList.add("orb-blink");
-				setTimeout(() => eyes.classList.remove("orb-blink"), 150);
+				unblinkTimer = setTimeout(() => { unblinkTimer = null; eyes.classList.remove("orb-blink"); }, 150);
 			}
 			scheduleBlink();
 		}, 2400 + Math.random() * 3600);
@@ -165,17 +164,36 @@ function createOrb({ size = 40, color = "#5b8cff", expression = "neutral", follo
 	if (blink) scheduleBlink();
 
 	let onMove = null;
+	let onInvalidate = null;
+	let moveRaf = 0;
+	let lastX = 0, lastY = 0;
+	let cachedBox = null;
+	let boxAt = 0;
 	if (follow) {
-		onMove = (event) => {
+		onInvalidate = () => { cachedBox = null; };
+		const applyMove = () => {
+			moveRaf = 0;
 			if (!svg.isConnected || current === "sleeping") return;
-			const box = svg.getBoundingClientRect();
-			const dx = event.clientX - (box.left + box.width / 2);
-			const dy = event.clientY - (box.top + box.height / 2);
+			const now = performance.now();
+			if (!cachedBox || now - boxAt > 500) {
+				cachedBox = svg.getBoundingClientRect();
+				boxAt = now;
+			}
+			const dx = lastX - (cachedBox.left + cachedBox.width / 2);
+			const dy = lastY - (cachedBox.top + cachedBox.height / 2);
 			const dist = Math.hypot(dx, dy) || 1;
 			const k = Math.min(1, dist / 400);
 			look.style.transform = `translate(${((dx / dist) * 11 * k).toFixed(2)}px, ${((dy / dist) * 8 * k).toFixed(2)}px)`;
 		};
+		onMove = (event) => {
+			if (!svg.isConnected || current === "sleeping") return;
+			lastX = event.clientX;
+			lastY = event.clientY;
+			if (!moveRaf) moveRaf = requestAnimationFrame(applyMove);
+		};
 		window.addEventListener("pointermove", onMove, { passive: true });
+		window.addEventListener("resize", onInvalidate, { passive: true });
+		window.addEventListener("scroll", onInvalidate, { passive: true });
 	}
 
 	return {
@@ -189,8 +207,14 @@ function createOrb({ size = 40, color = "#5b8cff", expression = "neutral", follo
 		},
 		destroy() {
 			clearTimeout(blinkTimer);
+			clearTimeout(unblinkTimer);
 			clearTimeout(swapTimer);
+			if (moveRaf) cancelAnimationFrame(moveRaf);
 			if (onMove) window.removeEventListener("pointermove", onMove);
+			if (onInvalidate) {
+				window.removeEventListener("resize", onInvalidate);
+				window.removeEventListener("scroll", onInvalidate);
+			}
 			svg.remove();
 		},
 	};

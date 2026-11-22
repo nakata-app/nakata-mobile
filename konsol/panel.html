@@ -21,7 +21,7 @@
   #status { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); flex: none; }
   #status.off { background: var(--err); }
   main { flex: 1; overflow: auto; -webkit-overflow-scrolling: touch; }
-  .win { display: flex; align-items: flex-start; gap: 10px; padding: 11px 16px; border-bottom: 1px solid var(--line); }
+  .win { display: flex; align-items: flex-start; gap: 10px; padding: 11px 16px; border-bottom: 1px solid var(--line); content-visibility: auto; contain-intrinsic-size: auto 68px; contain: layout style; }
   .win:active { background: var(--panel); }
   .dot { width: 8px; height: 8px; border-radius: 50%; margin-top: 6px; flex: none; background: var(--dim); }
   .dot.live { background: var(--accent); }
@@ -103,7 +103,7 @@ let primed = false;                   // ilk yüklemede her pencere "yeni" gör�
 let filter = "all", query = "";
 
 async function api(path, body) {
-  const res = await fetch(path, body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {});
+  const res = await fetch(path, body ? { method: "POST", cache: "no-store", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : { cache: "no-cache" });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || res.status);
   $("status").classList.remove("off");
@@ -200,11 +200,11 @@ async function loadList() {
 function renderList() {
   const list = $("list");
   const keep = list.scrollTop;
-  list.innerHTML = "";
 
   const shown = wins.filter(passes);
+  const now = Date.now();
   const closed = [...goneAt.entries()].filter(([t, g]) => {
-    if (Date.now() - g.at > CLOSED_SEC * 1000) return false;
+    if (now - g.at > CLOSED_SEC * 1000) return false;
     if (filter === "idle") return false;
     if (filter === "new") return true;
     if (!query) return true;
@@ -216,6 +216,13 @@ function renderList() {
     return;
   }
 
+  // Precompute session counts in O(N) instead of O(N^2) filter inside loop
+  const sessCounts = new Map();
+  for (const w of shown) {
+    const s = sessName(w.target);
+    sessCounts.set(s, (sessCounts.get(s) || 0) + 1);
+  }
+  const frag = document.createDocumentFragment();
   let sess = null;
   for (const w of shown.sort((a, b) => b.activity - a.activity)) {
     const s = sessName(w.target);
@@ -223,14 +230,15 @@ function renderList() {
       sess = s;
       const h = document.createElement("div");
       h.className = "sess";
-      h.textContent = s + " · " + shown.filter((x) => sessName(x.target) === s).length + " pencere";
-      list.appendChild(h);
+      h.textContent = s + " · " + sessCounts.get(s) + " pencere";
+      frag.appendChild(h);
     }
-    list.appendChild(row(w, 0));
+    frag.appendChild(row(w, 0));
   }
   for (const [t, g] of closed) {
-    list.appendChild(row({ target: t, name: g.name, cmd: "" }, g.at));
+    frag.appendChild(row({ target: t, name: g.name, cmd: "" }, g.at));
   }
+  list.replaceChildren(frag);
   list.scrollTop = keep;
 }
 

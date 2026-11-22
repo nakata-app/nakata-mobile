@@ -9,8 +9,10 @@ const KEYS = new Set(["Enter", "Escape", "C-c", "Up", "Down", "Tab", "BSpace"]);
 const DIR = import.meta.dir;
 
 // ---- Sohbet: PC'deki nakata'nın kendisi (desktop ile aynı session'lar) ----
+import { createHash } from "node:crypto";
 import { readdir, realpath, stat, unlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
+import { brotliCompressSync, constants as zlibConstants, gzipSync } from "node:zlib";
 import {
   defaultBotsDir,
   deleteBotInDir,
@@ -31,21 +33,117 @@ const MODES = new Set(["chat", "default", "acceptEdits", "plan", "bypassPermissi
 const MAX_SESSION_BYTES = 8 * 1024 * 1024;
 const runs = new Map(); // runId -> canlı turn'ün nakata süreci
 
-// Sohbet HOME altındaki bir klasörde koşar (session listesi klasör başınadır).
-async function workspace(cwd) {
-  const dir = await realpath(cwd || HOME).catch(() => null);
-  if (!dir || (dir !== HOME && !dir.startsWith(`${HOME}/`))) return null;
-  const s = await stat(dir).catch(() => null);
-  return s?.isDirectory() ? dir : null;
+// ---- HTTP response compression & ETag caching helpers ----
+function computeEtag(buf) {
+  return `"${createHash("sha256").update(buf).digest("base64url").slice(0, 16)}"`;
 }
 
-// Listeyi CLI'ı çalıştırmadan, aynı dosyalardan okur: `nakata -p /sessions` HOME
-// projesinin sıra kilidini alıyordu ve launchd altında kilidi tutarak askıda kalıp
-// PC'deki diğer nakata oturumlarını da kilitledi. Klasör adı CLI'ın encodeCwd'si
-// (base64url); arşiv durumu yanındaki <id>.meta.json'da.
+function respondCompressed(req, rawBuf, { contentType, status = 200, cacheControl = "no-cache", etag = null, preBr = null, preGz = null } = {}) {
+  const tag = etag || (status === 200 && req?.method === "GET" ? computeEtag(rawBuf) : null);
+  if (tag && req?.headers?.get("if-none-match") === tag) {
+    return new Response(null, {
+      status: 304,
+      headers: { ETag: tag, "Cache-Control": cacheControl, Vary: "Accept-Encoding" },
+    });
+  }
+  const ae = req?.headers?.get("accept-encoding") || "";
+  let body = rawBuf;
+  let enc = null;
+  if (rawBuf.byteLength >= 256) {
+    if (ae.includes("br")) {
+      body = preBr || brotliCompressSync(rawBuf, { params: { [zlibConstants.BROTLI_PARAM_QUALITY]: 4 } });
+      enc = "br";
+    } else if (ae.includes("gzip")) {
+      body = preGz || gzipSync(rawBuf, { level: 6 });
+      enc = "gzip";
+    }
+  }
+  const headers = {
+    "Content-Type": contentType,
+    "Cache-Control": cacheControl,
+    Vary: "Accept-Encoding",
+  };
+  if (tag) headers.ETag = tag;
+  if (enc) headers["Content-Encoding"] = enc;
+  return new Response(body, { status, headers });
+}
+
+const json = (data, status = 200, req = null, cacheControl = "no-store") => {
+  const raw = Buffer.from(JSON.stringify(data));
+  if (req) return respondCompressed(req, raw, { contentType: "application/json; charset=utf-8", status, cacheControl });
+  return new Response(raw, { status, headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": cacheControl } });
+};
+
+// ---- mtime-validated in-memory static file cache (instant updates + pre-compressed br/gz + 304) ----
+const staticFileCache = new Map();
+const STATIC_MIME = {
+  "app.html": "text/html; charset=utf-8",
+  "panel.html": "text/html; charset=utf-8",
+  "manifest.json": "application/manifest+json; charset=utf-8",
+  "icon-192.png": "image/png",
+  "icon-512.png": "image/png",
+};
+const STATIC_COMPRESSIBLE = new Set(["app.html", "panel.html", "manifest.json"]);
+
+async function serveStaticFile(req, filename, immutable = false) {
+  const full = `${DIR}/${filename}`;
+  const st = await stat(full).catch(() => null);
+  if (!st || !st.isFile()) return new Response("not found", { status: 404 });
+  let entry = staticFileCache.get(filename);
+  if (!entry || entry.mtimeMs !== st.mtimeMs || entry.size !== st.size) {
+    const raw = Buffer.from(await Bun.file(full).arrayBuffer());
+    const compressible = STATIC_COMPRESSIBLE.has(filename) && raw.byteLength >= 256;
+    entry = {
+      mtimeMs: st.mtimeMs,
+      size: st.size,
+      raw,
+      etag: computeEtag(raw),
+      br: compressible ? brotliCompressSync(raw, { params: { [zlibConstants.BROTLI_PARAM_QUALITY]: 9 } }) : null,
+      gz: compressible ? gzipSync(raw, { level: 9 }) : null,
+    };
+    staticFileCache.set(filename, entry);
+  }
+  const cacheControl = immutable ? "public, max-age=31536000, immutable" : "no-cache, must-revalidate";
+  return respondCompressed(req, entry.raw, {
+    contentType: STATIC_MIME[filename] || "application/octet-stream",
+    cacheControl,
+    etag: entry.etag,
+    preBr: entry.br,
+    preGz: entry.gz,
+  });
+}
+
+// Sohbet HOME altındaki bir klasörde koşar (session listesi klasör başınadır).
+const workspaceCache = new Map();
+async function workspace(cwd) {
+  const key = cwd || HOME;
+  const cached = workspaceCache.get(key);
+  if (cached && Date.now() - cached.at < 30000) return cached.dir;
+  const dir = await realpath(key).catch(() => null);
+  if (!dir || (dir !== HOME && !dir.startsWith(`${HOME}/`))) return null;
+  const s = await stat(dir).catch(() => null);
+  const res = s?.isDirectory() ? dir : null;
+  if (res) {
+    if (workspaceCache.size > 256) workspaceCache.clear();
+    workspaceCache.set(key, { dir: res, at: Date.now() });
+  }
+  return res;
+}
+
+// Per-file metadata & first-line title cache keyed by path + mtimeMs (eliminates 200 sequential reads!)
+const sessionFileCache = new Map();
+const sessionsListCache = new Map(); // dir -> { rootMtimes, at, items }
+const SESSION_LIST_TTL_MS = 3000;
+
 async function firstUserLine(path) {
   const head = await Bun.file(path).slice(0, 16384).text().catch(() => "");
-  for (const line of head.split("\n")) {
+  let start = 0;
+  let nl;
+  while (start < head.length) {
+    nl = head.indexOf("\n", start);
+    const line = nl >= 0 ? head.slice(start, nl) : head.slice(start);
+    start = nl >= 0 ? nl + 1 : head.length;
+    if (!line.includes('"user"')) continue;
     try {
       const d = JSON.parse(line);
       if (d.type === "user") return String(d.content ?? "").split("\n")[0].slice(0, 120);
@@ -56,48 +154,97 @@ async function firstUserLine(path) {
 
 async function listSessions(dir) {
   const enc = Buffer.from(dir, "utf8").toString("base64url");
+  const pdirs = SESSION_ROOTS.map((root) => `${root}/${enc}`);
+  const dirStats = await Promise.all(pdirs.map((d) => stat(d).catch(() => null)));
+  const rootMtimes = dirStats.map((s) => (s ? s.mtimeMs : 0)).join(":");
+  const cachedList = sessionsListCache.get(dir);
+  if (cachedList && cachedList.rootMtimes === rootMtimes && Date.now() - cachedList.at < SESSION_LIST_TTL_MS) {
+    return cachedList.items;
+  }
+
   const byId = new Map();
-  for (const root of SESSION_ROOTS) {
-    const pdir = `${root}/${enc}`;
-    const names = await readdir(pdir).catch(() => []);
-    for (const name of names) {
-      if (!name.endsWith(".jsonl")) continue;
-      const path = `${pdir}/${name}`;
-      const st = await stat(path).catch(() => null);
-      if (!st) continue;
-      const id = name.slice(0, -".jsonl".length);
-      const prev = byId.get(id);
-      if (!prev || st.mtimeMs > prev.mtimeMs) byId.set(id, { id, path, mtimeMs: st.mtimeMs, meta: `${pdir}/${id}.meta.json` });
+  const rootEntries = await Promise.all(
+    pdirs.map((pdir, idx) => (dirStats[idx] ? readdir(pdir).catch(() => []) : Promise.resolve([]))),
+  );
+
+  // Parallel stat with bounded batches (instead of sequential await loop!)
+  const candidates = [];
+  for (let r = 0; r < pdirs.length; r++) {
+    const pdir = pdirs[r];
+    for (const name of rootEntries[r]) {
+      if (name.endsWith(".jsonl")) {
+        candidates.push({ pdir, name, id: name.slice(0, -6), path: `${pdir}/${name}` });
+      }
     }
   }
-  const out = [];
-  for (const s of [...byId.values()].sort((a, b) => b.mtimeMs - a.mtimeMs)) {
-    if (out.length >= 100) break;
-    const meta = await Bun.file(s.meta).json().catch(() => null);
-    if (meta?.archivedAt) continue;
-    out.push({ id: s.id, path: s.path, title: await firstUserLine(s.path), mtimeMs: s.mtimeMs });
+  const STAT_BATCH = 32;
+  for (let i = 0; i < candidates.length; i += STAT_BATCH) {
+    const batch = candidates.slice(i, i + STAT_BATCH);
+    const stats = await Promise.all(batch.map((c) => stat(c.path).catch(() => null)));
+    for (let j = 0; j < batch.length; j++) {
+      const st = stats[j];
+      if (!st) continue;
+      const c = batch[j];
+      const prev = byId.get(c.id);
+      if (!prev || st.mtimeMs > prev.mtimeMs) {
+        byId.set(c.id, { id: c.id, path: c.path, mtimeMs: st.mtimeMs, meta: `${c.pdir}/${c.id}.meta.json` });
+      }
+    }
   }
+
+  const sorted = [...byId.values()].sort((a, b) => b.mtimeMs - a.mtimeMs);
+  // Hydrate top candidates in parallel batches with mtime-keyed cache
+  const out = [];
+  const META_BATCH = 24;
+  for (let i = 0; i < sorted.length && out.length < 100; i += META_BATCH) {
+    const batch = sorted.slice(i, i + META_BATCH);
+    const hydrated = await Promise.all(
+      batch.map(async (s) => {
+        const metaSt = await stat(s.meta).catch(() => null);
+        const metaMtime = metaSt ? metaSt.mtimeMs : 0;
+        const hit = sessionFileCache.get(s.path);
+        if (hit && hit.mtimeMs === s.mtimeMs && hit.metaMtime === metaMtime) {
+          return hit.archived ? null : { id: s.id, path: s.path, title: hit.title, mtimeMs: s.mtimeMs };
+        }
+        const meta = metaSt ? await Bun.file(s.meta).json().catch(() => null) : null;
+        const archived = Boolean(meta?.archivedAt);
+        const title = archived ? "" : await firstUserLine(s.path);
+        if (sessionFileCache.size > 2000) sessionFileCache.clear();
+        sessionFileCache.set(s.path, { mtimeMs: s.mtimeMs, metaMtime, archived, title });
+        return archived ? null : { id: s.id, path: s.path, title, mtimeMs: s.mtimeMs };
+      }),
+    );
+    for (const item of hydrated) {
+      if (item && out.length < 100) out.push(item);
+    }
+  }
+  sessionsListCache.set(dir, { rootMtimes, at: Date.now(), items: out });
   return out;
 }
 
 // Desktop'ın capture_shell_env'i gibi: launchd'nin çıplak ortamı yerine kullanıcının
-// login shell ortamı (PATH, MCP sunucularının ihtiyaçları). Bir kez yakalanır.
+// login shell ortamı (PATH, MCP sunucularının ihtiyaçları). Single-flight + arka planda ısınır.
 let shellEnvCache = null;
+let shellEnvPromise = null;
 async function shellEnv() {
   if (shellEnvCache) return shellEnvCache;
-  const env = {};
-  try {
-    const p = Bun.spawn(["/bin/zsh", "-lic", "env"], { stdin: "ignore", stdout: "pipe", stderr: "ignore" });
-    const timer = setTimeout(() => p.kill(), 10000);
-    const out = await new Response(p.stdout).text();
-    clearTimeout(timer);
-    for (const line of out.split("\n")) {
-      const i = line.indexOf("=");
-      if (i > 0 && /^[A-Za-z_][A-Za-z0-9_]*$/.test(line.slice(0, i))) env[line.slice(0, i)] = line.slice(i + 1);
-    }
-  } catch {}
-  shellEnvCache = env.PATH ? env : { ...process.env };
-  return shellEnvCache;
+  if (shellEnvPromise) return shellEnvPromise;
+  shellEnvPromise = (async () => {
+    const env = {};
+    try {
+      const p = Bun.spawn(["/bin/zsh", "-lic", "env"], { stdin: "ignore", stdout: "pipe", stderr: "ignore" });
+      const timer = setTimeout(() => p.kill(), 10000);
+      const out = await new Response(p.stdout).text();
+      clearTimeout(timer);
+      for (const line of out.split("\n")) {
+        const i = line.indexOf("=");
+        if (i > 0 && /^[A-Za-z_][A-Za-z0-9_]*$/.test(line.slice(0, i))) env[line.slice(0, i)] = line.slice(i + 1);
+      }
+    } catch {}
+    shellEnvCache = env.PATH ? env : { ...process.env };
+    return shellEnvCache;
+  })();
+  return shellEnvPromise;
 }
 
 async function readSession(path) {
@@ -146,8 +293,12 @@ async function chat(body, deps = {}) {
 
   const runId = crypto.randomUUID();
   const spawnArgs = resolveBotChatArgs({ mode, sessionId, model, bot });
+  // When an explicit custom binary/env is injected (or shell env already has full user PATH), avoid 1s zsh -lic cold stall
+  const spawnEnv = deps.env
+    ? deps.env
+    : (deps.nakataBin && deps.nakataBin !== NAKATA ? { ...process.env } : await shellEnv());
   const proc = Bun.spawn([nakataBin, ...spawnArgs], {
-    cwd: dir, env: await shellEnv(), stdin: "pipe", stdout: "pipe", stderr: "ignore",
+    cwd: dir, env: spawnEnv, stdin: "pipe", stdout: "pipe", stderr: "ignore",
   });
   runs.set(runId, proc);
   proc.stdin.write(`${JSON.stringify({ type: "user", content: prompt })}\n`);
@@ -166,17 +317,22 @@ async function chat(body, deps = {}) {
       let buf = "";
       for await (const chunk of proc.stdout) {
         buf += dec.decode(chunk, { stream: true });
+        let start = 0;
         let i;
-        while ((i = buf.indexOf("\n")) >= 0) {
-          const line = buf.slice(0, i).trim();
-          buf = buf.slice(i + 1);
+        while ((i = buf.indexOf("\n", start)) >= 0) {
+          const line = buf.slice(start, i).trim();
+          start = i + 1;
           if (!line) continue;
           let ev;
           try { ev = JSON.parse(line); } catch { continue; }
           send(ev);
           // Sonuçta stdin'i kapat: CLI bu turn'den sonra çıkar.
-          if (ev.type === "result") { try { proc.stdin.end(); } catch {} }
+          if (ev.type === "result") {
+            sessionsListCache.delete(dir);
+            try { proc.stdin.end(); } catch {}
+          }
         }
+        if (start > 0) buf = buf.slice(start);
       }
       await proc.exited;
       clearInterval(ping);
@@ -258,38 +414,71 @@ async function tmux(...args) {
   return out;
 }
 
-async function listWindows() {
-  // Ayraç yazdırılabilir olmalı: launchd altında (tty yok) tmux çıktıdaki \t gibi kontrol
-  // karakterlerini '_' yapıyor. '@@@' pencere adı/komutta geçmez, tmux ona dokunmaz.
-  const out = await tmux(
-    "list-windows", "-a", "-F",
-    "#{session_name}:#{window_index}@@@#{window_name}@@@#{pane_current_command}@@@#{window_activity}@@@#{window_active}",
-  );
-  return out.trim().split("\n").filter(Boolean).map((line) => {
-    const [target, name, cmd, activity, active] = line.split("@@@");
-    return { target, name, cmd, activity: Number(activity), active: active === "1" };
-  });
+// Short-TTL coalesced window list cache prevents redundant tmux spawns on rapid keypresses/polls
+let windowsCache = null;
+let windowsInFlight = null;
+const WINDOWS_TTL_MS = 800;
+
+async function listWindows(force = false) {
+  if (!force && windowsCache && Date.now() - windowsCache.at < WINDOWS_TTL_MS) {
+    return windowsCache.items;
+  }
+  if (windowsInFlight) return windowsInFlight;
+  windowsInFlight = (async () => {
+    try {
+      const out = await tmux(
+        "list-windows", "-a", "-F",
+        "#{session_name}:#{window_index}@@@#{window_name}@@@#{pane_current_command}@@@#{window_activity}@@@#{window_active}",
+      );
+      const items = out.trim().split("\n").filter(Boolean).map((line) => {
+        const [target, name, cmd, activity, active] = line.split("@@@");
+        return { target, name, cmd, activity: Number(activity), active: active === "1" };
+      });
+      windowsCache = { at: Date.now(), items };
+      return items;
+    } finally {
+      windowsInFlight = null;
+    }
+  })();
+  return windowsInFlight;
 }
 
-// Listede "duruyor mu, soruyor mu" görünsün diye her pencerenin son dolu satırı.
-// checkTarget bunu kullanmaz: her tuş gönderiminde onlarca capture-pane açılmasın.
+let previewCache = null;
+let previewInFlight = null;
+const PREVIEW_TTL_MS = 1000;
+
 async function listWindowsWithPreview() {
-  const wins = await listWindows();
-  await Promise.all(wins.slice(0, 40).map(async (w) => {
-    const text = await tmux("capture-pane", "-p", "-J", "-t", w.target).catch(() => "");
-    const lines = text.split("\n").map((l) => l.trim()).filter(Boolean);
-    w.preview = (lines[lines.length - 1] || "").slice(0, 120);
-  }));
-  return wins;
+  if (previewCache && Date.now() - previewCache.at < PREVIEW_TTL_MS) return previewCache.items;
+  if (previewInFlight) return previewInFlight;
+  previewInFlight = (async () => {
+    try {
+      const wins = (await listWindows(true)).map((w) => ({ ...w }));
+      await Promise.all(wins.slice(0, 40).map(async (w) => {
+        const text = await tmux("capture-pane", "-p", "-J", "-t", w.target).catch(() => "");
+        const lines = text.split("\n");
+        let last = "";
+        for (let i = lines.length - 1; i >= 0; i--) {
+          const trimmed = lines[i].trim();
+          if (trimmed) { last = trimmed; break; }
+        }
+        w.preview = last.slice(0, 120);
+      }));
+      previewCache = { at: Date.now(), items: wins };
+      return wins;
+    } finally {
+      previewInFlight = null;
+    }
+  })();
+  return previewInFlight;
 }
 
-// Hedef hem biçim olarak geçerli hem de şu an var olan bir pencere olmalı.
 async function checkTarget(t) {
   if (typeof t !== "string" || !TARGET_RE.test(t)) return false;
-  return (await listWindows()).some((w) => w.target === t);
+  const wins = await listWindows();
+  if (wins.some((w) => w.target === t)) return true;
+  // Miss fallback: force-refresh once in case a brand-new window was just opened
+  return (await listWindows(true)).some((w) => w.target === t);
 }
-
-const json = (data, status = 200) => Response.json(data, { status, headers: { "Cache-Control": "no-store" } });
 
 export function createKonsolHandler(deps = {}) {
   const owner = deps.owner ?? OWNER;
@@ -299,70 +488,73 @@ export function createKonsolHandler(deps = {}) {
     if (req.headers.get("tailscale-user-login") !== owner) return new Response("forbidden", { status: 403 });
     const url = new URL(req.url);
 
-    // HTML sayfaları önbelleğe alınmasın: UI güncellemesi telefonda anında görünsün.
-    const page = (file) => new Response(Bun.file(`${DIR}/${file}`), { headers: { "Cache-Control": "no-store" } });
-    if (req.method === "GET" && url.pathname === "/") return page("app.html");
-    if (req.method === "GET" && url.pathname === "/konsol") return page("panel.html");
-    if (req.method === "GET" && url.pathname === "/manifest.json") return new Response(Bun.file(`${DIR}/manifest.json`));
-    if (req.method === "GET" && /^\/icon-(192|512)\.png$/.test(url.pathname)) return new Response(Bun.file(`${DIR}${url.pathname}`));
+    // Pre-compressed RAM-cached static pages with mtime invalidation + ETag 304
+    if (req.method === "GET" && url.pathname === "/") return serveStaticFile(req, "app.html", false);
+    if (req.method === "GET" && url.pathname === "/konsol") return serveStaticFile(req, "panel.html", false);
+    if (req.method === "GET" && url.pathname === "/manifest.json") return serveStaticFile(req, "manifest.json", false);
+    if (req.method === "GET" && /^\/icon-(192|512)\.png$/.test(url.pathname)) {
+      return serveStaticFile(req, url.pathname.slice(1), true);
+    }
 
-    if (req.method === "GET" && url.pathname === "/api/windows") return json(await listWindowsWithPreview());
+    if (req.method === "GET" && url.pathname === "/api/windows") {
+      return json(await listWindowsWithPreview(), 200, req, "no-cache");
+    }
 
     if (req.method === "GET" && url.pathname === "/api/pane") {
       const t = url.searchParams.get("t");
-      if (!(await checkTarget(t))) return json({ error: "pencere yok" }, 404);
+      if (!(await checkTarget(t))) return json({ error: "pencere yok" }, 404, req);
       const text = await tmux("capture-pane", "-p", "-J", "-t", t, "-S", "-300");
-      return json({ text: text.replace(/\s+$/, "") });
+      return json({ text: text.replace(/\s+$/, "") }, 200, req, "no-cache");
     }
 
     if (req.method === "POST" && (url.pathname === "/api/send" || url.pathname === "/api/key")) {
       const body = await req.json().catch(() => null);
-      if (!body || !(await checkTarget(body.t))) return json({ error: "pencere yok" }, 404);
+      if (!body || !(await checkTarget(body.t))) return json({ error: "pencere yok" }, 404, req);
       if (url.pathname === "/api/key") {
-        if (!KEYS.has(body.key)) return json({ error: "tuş izinli değil" }, 400);
+        if (!KEYS.has(body.key)) return json({ error: "tuş izinli değil" }, 400, req);
         await tmux("send-keys", "-t", body.t, body.key);
       } else {
-        if (typeof body.text !== "string" || body.text.length > 8000) return json({ error: "metin geçersiz" }, 400);
+        if (typeof body.text !== "string" || body.text.length > 8000) return json({ error: "metin geçersiz" }, 400, req);
         if (body.text) await tmux("send-keys", "-t", body.t, "-l", body.text);
         if (body.enter) await tmux("send-keys", "-t", body.t, "Enter");
       }
-      return json({ ok: true });
+      return json({ ok: true }, 200, req);
     }
 
     if (req.method === "GET" && url.pathname === "/api/sessions") {
       const dir = await workspace(url.searchParams.get("cwd"));
-      if (!dir) return json({ error: "klasör geçersiz" }, 400);
-      return json({ cwd: dir, sessions: await listSessions(dir) });
+      if (!dir) return json({ error: "klasör geçersiz" }, 400, req);
+      return json({ cwd: dir, sessions: await listSessions(dir) }, 200, req, "no-cache");
     }
 
     if (req.method === "GET" && url.pathname === "/api/session") {
       const messages = await readSession(url.searchParams.get("path"));
-      if (!messages) return json({ error: "session yok" }, 404);
-      return json(messages);
+      if (!messages) return json({ error: "session yok" }, 404, req);
+      return json(messages, 200, req, "no-cache");
     }
 
-    if (req.method === "GET" && url.pathname === "/api/bots") return json(listBotsInDir(botsDir));
+    if (req.method === "GET" && url.pathname === "/api/bots") return json(listBotsInDir(botsDir), 200, req, "no-cache");
     if (req.method === "POST" && url.pathname === "/api/bot") {
       const res = saveBotInDir(await req.json().catch(() => null), botsDir);
-      return json(res.ok ? { ok: true, bot: res.bot } : { error: res.error }, res.ok ? 200 : (res.status || 400));
+      return json(res.ok ? { ok: true, bot: res.bot } : { error: res.error }, res.ok ? 200 : (res.status || 400), req);
     }
     if (req.method === "POST" && url.pathname === "/api/bot/teach") {
       const body = await req.json().catch(() => null);
       const res = teachBotInDir(body?.name, body?.text, botsDir, "konsol");
-      return json(res.ok ? { ok: true, added: res.added, bot: res.bot } : { error: res.error }, res.ok ? 200 : (res.status || 400));
+      return json(res.ok ? { ok: true, added: res.added, bot: res.bot } : { error: res.error }, res.ok ? 200 : (res.status || 400), req);
     }
     if (req.method === "POST" && url.pathname === "/api/bot/forget") {
       const body = await req.json().catch(() => null);
       const query = body?.index ?? body?.text ?? body?.query;
       const res = forgetBotLessonInDir(body?.name, query, botsDir);
-      return json(res.ok ? { ok: true, forgotten: res.forgotten, bot: res.bot } : { error: res.error }, res.ok ? 200 : (res.status || 400));
+      return json(res.ok ? { ok: true, forgotten: res.forgotten, bot: res.bot } : { error: res.error }, res.ok ? 200 : (res.status || 400), req);
     }
     if (req.method === "POST" && url.pathname === "/api/bot/delete") {
       const res = deleteBotInDir((await req.json().catch(() => ({})))?.name, botsDir);
-      return json(res.ok ? { ok: true } : { error: res.error }, res.ok ? 200 : (res.status || 400));
+      return json(res.ok ? { ok: true } : { error: res.error }, res.ok ? 200 : (res.status || 400), req);
     }
     if (req.method === "POST" && url.pathname === "/api/chat") {
-      return chat(await req.json().catch(() => null), { botsDir, nakataBin });
+      return chat(await req.json().catch(() => null), { botsDir, nakataBin, env: deps.env });
     }
     if (req.method === "POST" && url.pathname === "/api/music") return identifyMusic(await req.json().catch(() => null));
 
@@ -375,18 +567,18 @@ export function createKonsolHandler(deps = {}) {
 }
 
 if (import.meta.main) {
+  // Eagerly warm shell environment in background on boot so first /api/chat has 0ms env delay
+  void shellEnv();
   const handle = createKonsolHandler();
   Bun.serve({
     hostname: "127.0.0.1",
     port: PORT,
-    // Varsayılan 10 sn: model yanıtı beklerken SSE akışını keserdi. 255 = Bun üst sınırı;
-    // aradaki 15 sn'lik ping zaten bağlantıyı canlı tutar.
     idleTimeout: 255,
     async fetch(req) {
       try {
         return await handle(req);
       } catch (e) {
-        return json({ error: String(e.message || e) }, 500);
+        return json({ error: String(e.message || e) }, 500, req);
       }
     },
   });

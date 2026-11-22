@@ -73,7 +73,7 @@ button.title:active{opacity:.6}
 /* empty chat */
 .hero{min-height:100%;display:flex;flex-direction:column;justify-content:center;gap:22px;padding:24px 20px 32px;max-width:640px;margin:0 auto}
 .hero[hidden]{display:none}
-.hero .brand{display:flex;flex-direction:column;align-items:center;gap:14px}
+.hero .brand{display:flex;flex-direction:column;align-items:center;gap:14px;min-height:138px}
 .hero h1{margin:0;font-size:27px;line-height:1.2;font-weight:700;letter-spacing:-.02em;text-align:center}
 .hero-desc{margin:0;color:var(--muted);font-size:14px;line-height:1.45;text-align:center;max-width:440px}
 .hero-desc[hidden],.hero-starters[hidden],.agent-starters[hidden]{display:none}
@@ -84,7 +84,7 @@ button.title:active{opacity:.6}
 /* thread */
 #thread{max-width:780px;width:100%;margin:0 auto;padding:10px 16px 16px;display:flex;flex-direction:column;gap:20px}
 #thread[hidden]{display:none}
-.row{display:flex;flex-direction:column}
+.row{display:flex;flex-direction:column;content-visibility:auto;contain-intrinsic-size:auto 72px;contain:layout style}
 .row.user{align-items:flex-end}
 .bubble{max-width:86%;background:var(--raised);border:1px solid var(--line);border-radius:18px;padding:10px 15px;white-space:pre-wrap;overflow-wrap:anywhere}
 .asst{display:block}
@@ -720,10 +720,10 @@ img.mascot-img{border-radius:50%;object-fit:cover;background:#0000;pointer-event
 
 <section class="page" id="f-welcome">
   <div class="scroll"><div class="form welcome">
-    <div class="nk-mascot" id="welcomeOrb"></div>
+    <div class="nk-mascot" id="welcomeOrb" style="min-height:72px"></div>
     <h1>Nakata'ya hoş geldin</h1>
     <div class="hint">Hemen yazmaya başlayabilirsin. İstersen hazır bir botla başla.</div>
-    <div class="tpls" id="welcomeTpls"></div>
+    <div class="tpls" id="welcomeTpls" style="min-height:212px"></div>
     <button class="primary" id="welcomeGo">Başla</button>
   </div></div>
 </section>
@@ -1047,7 +1047,7 @@ img.mascot-img{border-radius:50%;object-fit:cover;background:#0000;pointer-event
   </div></div>
 </section>
 
-<script src="travel-chat.js?v=20261119-v4"></script>
+<script src="travel-chat.js?v=20261119-v4" defer></script>
 <script src="bot-orb.js"></script>
 <script>
 const $ = (s) => document.querySelector(s);
@@ -1075,11 +1075,31 @@ document.addEventListener("click", (e) => {
   e.preventDefault(); NATIVE.Browser.open({ url: a.href, presentationStyle: "popover" });
 });
 
-/* ---- storage (device-only) ---- */
+/* ---- storage (device-only, raw-string verified parse cache) ---- */
+const _lsRaw = new Map(), _lsVal = new Map();
 const LS = {
-  get(k, d){ try{ const v = localStorage.getItem(k); return v==null?d:JSON.parse(v); }catch{ return d; } },
-  set(k, v){ try{ localStorage.setItem(k, JSON.stringify(v)); }catch{} },
-  del(k){ try{ localStorage.removeItem(k); }catch{} },
+  get(k, d){
+    try{
+      const v = localStorage.getItem(k);
+      if (v == null) { _lsRaw.delete(k); _lsVal.delete(k); return d; }
+      if (_lsRaw.get(k) === v && _lsVal.has(k)) return _lsVal.get(k);
+      const parsed = JSON.parse(v);
+      _lsRaw.set(k, v);
+      if (parsed === null || typeof parsed !== "object") _lsVal.set(k, parsed);
+      else _lsVal.delete(k);
+      return parsed;
+    }catch{ return d; }
+  },
+  set(k, v){
+    try{
+      const raw = JSON.stringify(v);
+      localStorage.setItem(k, raw);
+      _lsRaw.set(k, raw);
+      if (v === null || typeof v !== "object") _lsVal.set(k, v);
+      else _lsVal.delete(k);
+    }catch{}
+  },
+  del(k){ try{ localStorage.removeItem(k); _lsRaw.delete(k); _lsVal.delete(k); }catch{} },
 };
 
 /* ---- language and theme (Settings): English is the default, Turkish is a choice.
@@ -1372,39 +1392,65 @@ const EN_RE = [
   [/^Mevcut bakiyen: (\d+) kredi\. Görsel üretimi için en az (\d+) kredi gerekir\.$/, "Current balance: $1 credits. At least $2 credits are needed to generate an image."],
 ];
 let LANG = LS.get("nakata_lang", "en") === "tr" ? "tr" : "en";
+const _txCache = new Map();
 function tx(text){
   if (LANG !== "en" || typeof text !== "string") return text;
+  const hit = _txCache.get(text);
+  if (hit !== undefined) return hit;
   const k = text.trim(); if (!k) return text;
-  if (Object.prototype.hasOwnProperty.call(EN, k)) return text.replace(k, EN[k]);
-  for (const [re, to] of EN_RE) if (re.test(k)) return text.replace(k, k.replace(re, to));
-  return text;
+  let out = text;
+  if (Object.prototype.hasOwnProperty.call(EN, k)) out = text.replace(k, EN[k]);
+  else {
+    for (const [re, to] of EN_RE) if (re.test(k)) { out = text.replace(k, k.replace(re, to)); break; }
+  }
+  if (_txCache.size > 1500) _txCache.clear();
+  _txCache.set(text, out);
+  return out;
 }
 const I18N_ATTRS = ["placeholder", "aria-label", "title"];
+let _threadElRef = null;
 function isI18nExempt(node){
   const elNode = node?.nodeType === 1 ? node : node?.parentElement;
-  return !!(elNode && elNode.closest && elNode.closest("[data-no-i18n], #thread .md, #thread .bubble, #thread .followups, #thread .pending-pill, #thread .srcs-pill"));
+  if (!elNode) return false;
+  // Fast-path: streaming/chat messages inside #thread .md or .bubble skip complex closest() walk
+  if (_threadElRef && _threadElRef.contains(elNode)) {
+    const cls = elNode.className;
+    if (typeof cls === "string" && (cls === "md" || cls === "bubble")) return true;
+  }
+  return !!(elNode.closest && elNode.closest("[data-no-i18n], #thread .md, #thread .bubble, #thread .followups, #thread .pending-pill, #thread .srcs-pill"));
 }
 function i18nNode(n){
   if (isI18nExempt(n)) return;
   if (n.nodeType === 3) { n.__o ??= n.nodeValue; const v = LANG === "en" ? tx(n.__o) : n.__o; if (n.nodeValue !== v) n.nodeValue = v; return; }
-  if (n.nodeType !== 1 || /^(SCRIPT|STYLE)$/.test(n.tagName)) return;
+  if (n.nodeType !== 1 || /^(SCRIPT|STYLE|SVG|PATH)$/.test(n.tagName)) return;
   for (const a of I18N_ATTRS) if (n.hasAttribute(a)) { n.__oa ??= {}; n.__oa[a] ??= n.getAttribute(a); const v = LANG === "en" ? tx(n.__oa[a]) : n.__oa[a]; if (n.getAttribute(a) !== v) n.setAttribute(a, v); }
   for (const c of n.childNodes) i18nNode(c);
 }
-let i18nObs;
-function i18nApply(root = document.body){ i18nNode(root); i18nObs?.takeRecords(); document.documentElement.lang = LANG; }
+let i18nObs, i18nObserving = false;
+function syncI18nObserver(){
+  if (!i18nObs) return;
+  if (LANG === "en" && !i18nObserving) {
+    i18nObs.observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: I18N_ATTRS });
+    i18nObserving = true;
+  } else if (LANG !== "en" && i18nObserving) {
+    i18nObs.disconnect();
+    i18nObserving = false;
+  }
+}
+function i18nApply(root = document.body){ _threadElRef ||= document.getElementById("thread"); i18nNode(root); i18nObs?.takeRecords(); syncI18nObserver(); document.documentElement.lang = LANG; }
 // Our own writes are dropped (takeRecords) so only real page changes are handled
-// and nothing loops; unchanged values are never rewritten.
+// and nothing loops; unchanged values are never rewritten. Observer sleeps in TR mode.
 i18nObs = new MutationObserver((muts) => {
+  if (LANG !== "en") return;
   for (const m of muts) {
     if (isI18nExempt(m.target)) continue;
-    if (m.type === "characterData") { m.target.__o = m.target.nodeValue; if (LANG === "en") { const v = tx(m.target.__o); if (v !== m.target.nodeValue) m.target.nodeValue = v; } }
-    else if (m.type === "attributes") { const n = m.target, a = m.attributeName; n.__oa ??= {}; n.__oa[a] = n.getAttribute(a); if (LANG === "en") { const v = tx(n.__oa[a]); if (v !== n.getAttribute(a)) n.setAttribute(a, v); } }
+    if (m.type === "characterData") { m.target.__o = m.target.nodeValue; const v = tx(m.target.__o); if (v !== m.target.nodeValue) m.target.nodeValue = v; }
+    else if (m.type === "attributes") { const n = m.target, a = m.attributeName; n.__oa ??= {}; n.__oa[a] = n.getAttribute(a); const v = tx(n.__oa[a]); if (v !== n.getAttribute(a)) n.setAttribute(a, v); }
     else for (const n of m.addedNodes) i18nNode(n);
   }
   i18nObs.takeRecords();
 });
-i18nObs.observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: I18N_ATTRS });
+syncI18nObserver();
 // Native dialogs carry text too.
 { const c = window.confirm.bind(window), p = window.prompt.bind(window); window.confirm = (m) => c(tx(m)); window.prompt = (m, d) => p(tx(m), d); }
 
@@ -2887,17 +2933,23 @@ function resizeChatImage(file){
 }
 function updateSendBtn(){ const b = $("#sendBtn"); if (b && !controller) b.disabled = !$("#prompt").value.trim() && !pendingAttachments.length; }
 
-let autoFollow = true;
+let autoFollow = true, _scrollRaf = 0;
 function updateScrollBtn(){
   const c = $("#chatScroll"), btn = $("#scrollBottomBtn");
   if (!c || !btn) return;
-  const far = c.scrollHeight - c.scrollTop - c.clientHeight > 72;
-  btn.hidden = $("#thread").hidden || !far || c.scrollHeight <= c.clientHeight + 40;
+  const dist = c.scrollHeight - c.scrollTop - c.clientHeight;
+  const far = dist > 72;
+  const hide = $("#thread").hidden || !far || c.scrollHeight <= c.clientHeight + 40;
+  if (btn.hidden !== hide) btn.hidden = hide;
 }
 $("#chatScroll").addEventListener("scroll", () => {
-  const c = $("#chatScroll");
-  autoFollow = (c.scrollHeight - c.scrollTop - c.clientHeight) < 72;
-  updateScrollBtn();
+  const c = $("#chatScroll"), btn = $("#scrollBottomBtn");
+  const sh = c.scrollHeight, ch = c.clientHeight, dist = sh - c.scrollTop - ch;
+  autoFollow = dist < 72;
+  if (btn) {
+    const hide = $("#thread").hidden || dist <= 72 || sh <= ch + 40;
+    if (btn.hidden !== hide) btn.hidden = hide;
+  }
 }, { passive: true });
 $("#scrollBottomBtn").addEventListener("click", () => {
   autoFollow = true;
@@ -2907,9 +2959,21 @@ $("#scrollBottomBtn").addEventListener("click", () => {
   haptic();
 });
 function scrollDown(force = false){
-  const c = $("#chatScroll");
-  if (force || autoFollow) { c.scrollTop = c.scrollHeight; autoFollow = true; }
-  updateScrollBtn();
+  if (force) {
+    if (_scrollRaf) { cancelAnimationFrame(_scrollRaf); _scrollRaf = 0; }
+    const c = $("#chatScroll");
+    c.scrollTop = c.scrollHeight;
+    autoFollow = true;
+    updateScrollBtn();
+    return;
+  }
+  if (!autoFollow || _scrollRaf) return;
+  _scrollRaf = requestAnimationFrame(() => {
+    _scrollRaf = 0;
+    const c = $("#chatScroll");
+    if (autoFollow) c.scrollTop = c.scrollHeight;
+    updateScrollBtn();
+  });
 }
 function addUser(text, images = [], files = []){
   const r = el("div", "row user");
@@ -3495,21 +3559,41 @@ $("#newBtn").addEventListener("click", () => newChat());
 $("#newBtn2").addEventListener("click", () => newChat());
 
 function renderConvo(){
-  $("#thread").replaceChildren();
+  const thread = $("#thread");
+  const frag = document.createDocumentFragment();
   for (const m of convo) {
-    if (m.role === "user") addUser(m.content, m.images || [], m.files || []);
-    else if (m.role === "assistant" && (m.content?.trim() || m.generatedImages?.length || m.cta || m.sources?.length)) {
-      const node = addAsst();
+    if (m.role === "user") {
+      const r = el("div", "row user");
+      const images = m.images || [], files = m.files || [];
+      if (images.length) {
+        const shots = el("div", "msg-shots");
+        for (const url of images) {
+          const img = document.createElement("img"); img.src = url; img.alt = ""; img.className = "md-chat-image"; img.loading = "lazy"; shots.append(img);
+        }
+        r.append(shots);
+      }
+      if (files.length) {
+        const box = el("div", "msg-files");
+        for (const f of files) box.append(el("span", "msg-file", f.name));
+        r.append(box);
+      }
+      if (m.content || (!images.length && !files.length)) r.append(el("div", "bubble", m.content || ""));
+      frag.append(r);
+    } else if (m.role === "assistant" && (m.content?.trim() || m.generatedImages?.length || m.cta || m.sources?.length)) {
+      const row = el("div", "row"); const w = el("div", "asst");
+      const node = el("div", "md"); w.append(node); row.append(w);
       if (m.content?.trim()) node.innerHTML = md(m.content);
       if (m.sources?.length) hydrateInlineCitations(node, m.sources);
-      const row = node.parentElement?.parentElement;
       renderSources(row, m.sources, m.searchQueries);
       renderChatGeneratedImages(row, m.generatedImages, m.generatedImagePrompt || "");
       renderChatCta(row, m.cta);
       addReportAction(row, m.content || "");
+      frag.append(row);
     }
   }
+  thread.replaceChildren(frag);
   markLastReply();
+  scrollDown(true);
   if (token() && curId) renderCloudArtifacts(curId).catch(() => {});
 }
 function openConvo(id){
@@ -3662,27 +3746,33 @@ async function send(text, opts = {}){
       if (/^https:\/\//i.test(u) && !seenImg.has(u)) { seenImg.add(u); msgImages.push({ title: String(im.title || ""), url: u }); }
     }
   }
-  const streamCache = { prefixLen: 0, prefixHtml: "" };
-  const mdStream = (visible, cache) => {
-    const sep = visible.lastIndexOf("\n\n");
-    if (sep > cache.prefixLen) {
+  // O(1)-per-frame incremental DOM streaming: settled blocks are appended ONCE to committedEl;
+  // only the unfinished trailing paragraph re-renders inside tailEl.
+  const streamCache = { prefixLen: 0, committedEl: null, tailEl: null };
+  const renderShown = (len) => {
+    if (!bubble) return;
+    const partial = len >= acc.length ? acc : acc.slice(0, len);
+    if (!streamCache.committedEl) {
+      streamCache.committedEl = document.createElement("div");
+      streamCache.committedEl.className = "md-stream-done";
+      streamCache.tailEl = document.createElement("div");
+      streamCache.tailEl.className = "md-stream-tail";
+      bubble.replaceChildren(streamCache.committedEl, streamCache.tailEl);
+    }
+    const sep = partial.lastIndexOf("\n\n");
+    if (sep > streamCache.prefixLen) {
       let fenceOpen = false, mathOpen = false;
-      for (const ln of visible.slice(cache.prefixLen, sep).split("\n")) {
+      for (const ln of partial.slice(streamCache.prefixLen, sep).split("\n")) {
         if (/^\s*```/.test(ln)) fenceOpen = !fenceOpen;
         else if (!fenceOpen && /^\s*\$\$\s*$/.test(ln)) mathOpen = !mathOpen;
       }
       if (!fenceOpen && !mathOpen) {
         const nextLen = sep + 2;
-        cache.prefixHtml += md(visible.slice(cache.prefixLen, nextLen), { streaming: true });
-        cache.prefixLen = nextLen;
+        streamCache.committedEl.insertAdjacentHTML("beforeend", md(partial.slice(streamCache.prefixLen, nextLen), { streaming: true }));
+        streamCache.prefixLen = nextLen;
       }
     }
-    return cache.prefixHtml + md(visible.slice(cache.prefixLen), { streaming: true });
-  };
-  const renderShown = (len) => {
-    if (!bubble) return;
-    const partial = len >= acc.length ? acc : acc.slice(0, len);
-    bubble.innerHTML = mdStream(partial, streamCache);
+    streamCache.tailEl.innerHTML = md(partial.slice(streamCache.prefixLen), { streaming: true });
     scrollDown();
   };
   const paintStep = () => {
@@ -4099,7 +4189,21 @@ $("#composer").addEventListener("submit", (e) => {
   $("#prompt").value = ""; pendingAttachments = []; renderAttachBar(); grow(); setBusy(false);
   void submitMobilePrompt(text, { images: imgs, files: docFiles });
 });
-function grow(){ const t = $("#prompt"); t.style.height = "auto"; t.style.height = `${Math.min(Math.max(t.scrollHeight, 26), 150)}px`; }
+let _growRaf = 0, _singleLinePrompt = true;
+function grow(){
+  const t = $("#prompt");
+  const v = t.value;
+  if (_singleLinePrompt && v.length < 28 && !v.includes("\n")) return;
+  if (_growRaf) return;
+  _growRaf = requestAnimationFrame(() => {
+    _growRaf = 0;
+    if (!t.value) { t.style.height = ""; _singleLinePrompt = true; return; }
+    t.style.height = "auto";
+    const h = Math.min(Math.max(t.scrollHeight, 26), 150);
+    t.style.height = `${h}px`;
+    _singleLinePrompt = h <= 28 && !t.value.includes("\n");
+  });
+}
 $("#prompt").addEventListener("input", () => { grow(); updateSendBtn(); });
 $("#prompt").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); $("#composer").requestSubmit(); } });
 
@@ -6490,8 +6594,7 @@ window.addEventListener("nakata:audio-resumed", resumeVoiceAudio);
 
 /* ---- boot ---- */
 (async () => {
-  await loadCfg();                                                  // the key comes from the Keychain, so read it first
-  await loadCustomVoices();
+  await Promise.all([loadCfg(), loadCustomVoices()]);              // load Keychain cfg + voices in parallel
   const isTouch = matchMedia("(pointer:coarse)").matches;
   let fitH = null;
   if (window.visualViewport) {
@@ -6539,6 +6642,6 @@ window.addEventListener("nakata:audio-resumed", resumeVoiceAudio);
   try { const shared = new URLSearchParams(location.search).get("bot"); if (shared) openBotDetail(shared); } catch {}
 })();
 </script>
-<script src="mascot-react.js"></script>
+<script src="mascot-react.js" defer></script>
 </body>
 </html>

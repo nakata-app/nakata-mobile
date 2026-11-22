@@ -12,6 +12,7 @@ import {
 	readSync,
 	renameSync,
 	rmSync,
+	statSync,
 	unlinkSync,
 	writeFileSync,
 } from "node:fs";
@@ -203,30 +204,51 @@ export function parseBotMd(stem, text) {
 	};
 }
 
+const botsListCache = new Map(); // dir -> { key, list }
+
 /** List all chat bots in `dir`, preferring Desktop JSON records over legacy `.md`. */
 export function listBotsInDir(dir = defaultBotsDir()) {
+	let dirMtime = 0;
 	let entries;
 	try {
+		dirMtime = statSync(dir).mtimeMs;
 		entries = readdirSync(dir);
 	} catch {
+		botsListCache.delete(dir);
 		return [];
 	}
 	const stems = [];
 	const seen = new Set();
+	const sigParts = [String(dirMtime)];
 	for (const file of entries) {
 		if (!file.endsWith(".json") && !file.endsWith(".md")) continue;
+		let fSig = "";
+		try {
+			const ls = lstatSync(join(dir, file));
+			fSig = ls.isSymbolicLink() ? "S" : `${ls.mtimeMs}:${ls.size}`;
+		} catch {
+			fSig = "X";
+		}
+		sigParts.push(`${file}=${fSig}`);
 		const stem = file.endsWith(".json") ? file.slice(0, -5) : file.slice(0, -3);
 		if (!seen.has(stem)) {
 			seen.add(stem);
 			stems.push(stem);
 		}
 	}
+	const cacheKey = sigParts.join("|");
+	const cached = botsListCache.get(dir);
+	if (cached && cached.key === cacheKey) return cached.list;
+
 	const out = [];
 	for (const stem of stems) {
 		const bot = loadBotFromDir(stem, dir);
 		if (bot) out.push(bot);
 	}
-	return out.sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
+	out.sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
+	if (botsListCache.size > 64) botsListCache.clear();
+	botsListCache.set(dir, { key: cacheKey, list: out });
+	return out;
 }
 
 /** Load one bot by name (`<name>.json` first, then legacy `<name>.md`). */
