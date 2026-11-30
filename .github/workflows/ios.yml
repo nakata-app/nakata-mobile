@@ -23,6 +23,7 @@ on:
       - "package.json"
       - "capacitor.config.json"
       - ".github/workflows/ios.yml"
+      - ".github/scripts/**"
 
 jobs:
   build:
