@@ -81,4 +81,29 @@ try {
     throw e;
   }
 }
+
+// 4. Membership in the external "Public Beta" group is a separate act: Beta
+// App Review approval alone left builds 62–66 outside the group (external
+// testers stayed on build 25). Add the build to every external beta group
+// (public-link / non-all-builds group) that does not already hold it.
+const groups = await api("GET", `/v1/apps/${APP_ID}/betaGroups?fields%5BbetaGroups%5D=name,hasAccessToAllBuilds,publicLinkEnabled`);
+const external = groups.data.filter((g) => g.attributes && g.attributes.hasAccessToAllBuilds !== true);
+for (const g of external) {
+  // Build-side relationship GET is not permitted for this key; check from the group side.
+  let holds = [];
+  try {
+    holds = (await api("GET", `/v1/betaGroups/${g.id}/relationships/builds`)).data;
+  } catch { /* treat as unknown; POST below is idempotent */ }
+  if (holds.some((m) => m.id === build.id)) {
+    console.log(`${g.attributes.name}: already has this build`);
+    continue;
+  }
+  const res = await fetch(`https://api.appstoreconnect.apple.com/v1/betaGroups/${g.id}/relationships/builds`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${await token()}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ data: [{ type: "builds", id: build.id }] }),
+  });
+  console.log(`${g.attributes.name}: build ${build.attributes.version} add → HTTP ${res.status}`);
+  if (!res.ok && res.status !== 409) console.log(JSON.stringify(await res.json()).slice(0, 300));
+}
 writeFileSync(`${process.env.RUNNER_TEMP || "/tmp"}/tf-submitted.txt`, build.id);
