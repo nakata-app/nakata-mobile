@@ -142,3 +142,16 @@ jobs:
             -authenticationKeyPath "$RUNNER_TEMP/AuthKey.p8" \
             -authenticationKeyID "$ASC_KEY_ID" \
             -authenticationKeyIssuerID "$ASC_ISSUER_ID"
+
+      # The xcodebuild upload only queues the build. Until it finishes
+      # processing AND is submitted to Beta App Review, it never reaches the
+      # Public Beta group — builds 62–66 all sat in READY_FOR_BETA_SUBMISSION.
+      # Close the loop: wait for VALID, set "What to Test", submit.
+      - name: Submit build to Beta App Review (TestFlight external)
+        if: ${{ env.HAS_ASC != '' }}
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          GH_RUN_NUMBER: ${{ github.run_number }}
+        run: node .github/scripts/tf-submit.js
