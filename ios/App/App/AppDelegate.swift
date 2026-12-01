@@ -3,6 +3,12 @@ import UIKit
 import WebKit
 import Capacitor
 
+private extension AppDelegate {
+    var currentWindow: UIWindow? {
+        SceneDelegate.shared?.window
+    }
+}
+
 private final class WeakAudioMessageHandler: NSObject, WKScriptMessageHandler {
     weak var owner: AppDelegate?
 
@@ -22,7 +28,6 @@ private final class WeakAudioMessageHandler: NSObject, WKScriptMessageHandler {
 @UIApplicationMain
 class AppDelegate: UIResponder, UIApplicationDelegate {
 
-    var window: UIWindow?
     private var voiceCallActive = false
     private var observersInstalled = false
     private var observerTokens: [NSObjectProtocol] = []
@@ -94,8 +99,8 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         )
     }
 
-    private func attachAudioBridgeIfNeeded() {
-        guard let vc = window?.rootViewController as? CAPBridgeViewController,
+    func attachAudioBridgeIfNeeded() {
+        guard let vc = currentWindow?.rootViewController as? CAPBridgeViewController,
               let webView = vc.bridge?.webView,
               attachedWebView !== webView else { return }
         attachedWebView = webView
