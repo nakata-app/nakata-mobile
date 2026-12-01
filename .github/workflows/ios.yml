@@ -45,7 +45,7 @@ jobs:
       - name: Select Xcode 27
         run: |
           XCODE=""
-          for cand in $(ls -d /Applications/Xcode_27*.app 2>/dev/null | sort -V -r); do
+          for cand in $(ls -d /Applications/Xcode_2[67]*.app 2>/dev/null | sort -V -r); do
             real=$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$cand")
             if echo "$cand $real" | grep -qi "beta"; then
               continue
