@@ -1068,7 +1068,6 @@ function openVoicePage(){
 async function startVoice(){
   if (voice && !voice.ending) { openVoicePage(); return; }
   if (voice) return;
-  if (!token()) { openAccount(); return; }
   showPage("#f-voice"); haptic();
   paintVoiceControls();
   voiceOrb.setColor(orbColor()); $("#voiceTimer").textContent = "";

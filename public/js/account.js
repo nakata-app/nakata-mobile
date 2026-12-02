@@ -6,7 +6,9 @@ const token = () => LS.get("nakata_token", "");
 let chatCloudBusy = false, chatCloudTimer = null;
 async function chatCloudResponse(path, options = {}) {
   const headers = { ...(options.headers || {}) };
-  const t = token(); if (t) headers.Authorization = "Bearer " + t;
+  const t = token();
+  if (t) headers.Authorization = "Bearer " + t;
+  else headers["X-Nakata-Device"] = deviceId();
   if (options.body != null && !headers["Content-Type"]) headers["Content-Type"] = "application/json";
   const response = await fetch("https://nakata.app/api/chat" + path, { ...options, headers });
   if (!response.ok) {
@@ -196,6 +198,7 @@ function signOutLocal(){ if (voice) void endVoice(); clearAgentTasks(); LS.set("
 async function api(path, { method = "GET", body, form, keepalive = false, signal } = {}) {
   const headers = {}, t = token();
   if (t) headers.Authorization = "Bearer " + t;
+  else headers["X-Nakata-Device"] = deviceId();
   let payload = form;
   if (!form && body !== undefined) { headers["Content-Type"] = "application/json"; payload = JSON.stringify(body); }
   let res;
