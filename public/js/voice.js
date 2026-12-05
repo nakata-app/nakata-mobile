@@ -445,6 +445,7 @@ function unmuteLiveAudio(v){
   clearTimeout(v.bargeInDuckT);
   v.bargeInDuckT = 0;
   v.bargeInMuted = false;
+  v.bargeInWaitResponse = false;
   if (v.audio) v.audio.muted = (v.activeVoice?.kind === "custom-tts");
 }
 
@@ -531,8 +532,8 @@ function bindVoiceTransport(v, pc, dc, audioEl){
     if (wasSpeaking && v.audio && v.activeVoice?.kind !== "custom-tts") {
       v.audio.muted = true;
       v.bargeInMuted = true;
+      v.bargeInWaitResponse = true;
       armBargeInUnmuteFailsafe();
-      try { if (v.dc?.readyState === "open") v.dc.send(JSON.stringify({ type: "response.cancel" })); } catch {}
     }
     if (!keepInput) {
       v.inp = "";
@@ -556,6 +557,7 @@ function bindVoiceTransport(v, pc, dc, audioEl){
     }, 1400);
   };
   pc.ontrack = (e) => {
+    try { audioEl.removeAttribute("src"); } catch {}
     audioEl.srcObject = e.streams[0];
     audioEl.muted = (v.activeVoice?.kind === "custom-tts") || !!v.bargeInMuted;
     audioEl.play().catch(() => {});
@@ -573,6 +575,10 @@ function bindVoiceTransport(v, pc, dc, audioEl){
   };
   dc.onmessage = (m) => {
     let ev; try { ev = JSON.parse(m.data); } catch { return; }
+    if (ev.type === "error") {
+      console.warn?.("[voice] server event error:", ev.error?.code || "", ev.error?.message || "");
+      return;
+    }
     if (ev.type === "session.closed") { v.closed?.(); return; }
     if (v.ending || voice !== v || v.dc !== dc) return;
     if (ev.type === "session.started") {
@@ -609,7 +615,6 @@ function bindVoiceTransport(v, pc, dc, audioEl){
         if (v.suppressNextLiveAudio) {
           v.suppressNextLiveAudio = false;
           v.ignoreLiveTranscript = true;
-          try { if (dc.readyState === "open") dc.send(JSON.stringify({ type: "response.cancel" })); } catch {}
         } else {
           v.ignoreLiveTranscript = false;
           v.directCustomBuf = "";
@@ -617,8 +622,8 @@ function bindVoiceTransport(v, pc, dc, audioEl){
       } else if (v.suppressNextLiveAudio) {
         v.suppressNextLiveAudio = false;
         if (v.audio) v.audio.muted = true;
-        try { if (dc.readyState === "open") dc.send(JSON.stringify({ type: "response.cancel" })); } catch {}
       } else {
+        v.bargeInWaitResponse = false;
         unmuteLiveAudio(v);
       }
     }
@@ -635,7 +640,7 @@ function bindVoiceTransport(v, pc, dc, audioEl){
       }
       if (ev.delta) {
         if (v.bargeInMuted) {
-          if (Date.now() - (v.lastUserSpeechAt || 0) < 180) return;
+          if (v.bargeInWaitResponse || Date.now() - (v.lastUserSpeechAt || 0) < 180) return;
           unmuteLiveAudio(v);
         }
         if (v.inp?.trim() && !v.userPersistedForTurn && !v.ignoreLiveTranscript) {
@@ -693,6 +698,8 @@ function bindVoiceTransport(v, pc, dc, audioEl){
       v.skipLiveChatPersist = false;
       v.userPersistedForTurn = false;
       v.pendingUserText = "";
+      v.bargeInWaitResponse = false;
+      if (v.bargeInMuted) unmuteLiveAudio(v);
       clearVoiceSpeechLine(v);
       voiceSay(tx("Dinliyorum"));
       if (finalMood !== "attentive") {
@@ -840,9 +847,6 @@ async function setVoiceChoice(id, { restart = false } = {}){
   if (meta.kind === "custom-tts" || targetTransport === v.transportVoice) {
     v.activeVoice = meta;
     if (v.audio) v.audio.muted = (meta.kind === "custom-tts");
-    if (meta.kind === "custom-tts") {
-      try { if (v.dc?.readyState === "open") v.dc.send(JSON.stringify({ type: "response.cancel" })); } catch {}
-    }
     paintVoiceControls();
     if (v.id && !meta.localOnly) {
       void api("/voice/switch", { method: "POST", body: { sessionId: v.id, voice: meta.serverVoiceId || meta.id } }).catch(() => {});
@@ -1110,6 +1114,7 @@ async function startVoice(){
     v.audio.autoplay = true; v.audio.playsInline = true; v.audio.hidden = true;
     v.audio.muted = (initialVoice.kind === "custom-tts");
     document.body.append(v.audio);
+    try { v.audio.src = SILENT_WAV_URI; v.audio.play().then(() => { if (!v.audio?.srcObject) { v.audio?.pause(); v.audio?.removeAttribute("src"); } }).catch(() => {}); } catch {}
 
     v.customAudio = document.createElement("audio");
     v.customAudio.playsInline = true; v.customAudio.hidden = true;
