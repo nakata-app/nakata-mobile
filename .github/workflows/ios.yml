@@ -1,0 +1,158 @@
+name: iOS build (.ipa)
+
+# Builds the Capacitor BYOK app into a signed .ipa on GitHub's macOS runner
+# (Xcode preinstalled — no local Xcode / no disk needed).
+#
+# One-time setup (your Apple Developer account — Users and Access →
+# Integrations → App Store Connect API → generate a key with "Admin" access,
+# which -allowProvisioningUpdates needs to create cloud-managed signing
+# certificates; download the .p8). Add three repo secrets
+# (Settings → Secrets and variables → Actions → New repository secret):
+#   ASC_KEY_ID      — the key's Key ID
+#   ASC_ISSUER_ID   — the Issuer ID shown on that page
+#   ASC_KEY_P8      — the full contents of the downloaded AuthKey_XXXX.p8
+# Then run this workflow (Actions tab → iOS build → Run workflow), or push to master.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [master]
+    paths:
+      - "public/**"
+      - "ios/**"
+      - "package.json"
+      - "capacitor.config.json"
+      - ".github/workflows/ios.yml"
+      - ".github/scripts/**"
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 40
+    env:
+      TEAM_ID: 4R8F8KK5SX
+      SCHEME: App
+      WORKSPACE: ios/App/App.xcworkspace
+      # secrets can't be used in `if:` directly — mirror to an env var and gate on it
+      HAS_ASC: ${{ secrets.ASC_KEY_ID }}
+    steps:
+      - uses: actions/checkout@v4
+
+      # App Store Connect will require builds made with the iOS 27 SDK or later
+      # (Xcode 27+) starting April 2027 (ITMS-90725), and silently rejects beta
+      # Xcode builds after upload. Resolve symlinks (e.g. Xcode_27.3.app ->
+      # Xcode_27.3_beta.app) and reject beta build numbers (e.g. 27C5020n).
+      - name: Select Xcode 27
+        run: |
+          XCODE=""
+          for cand in $(ls -d /Applications/Xcode_2[67]*.app 2>/dev/null | sort -V -r); do
+            real=$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$cand")
+            if echo "$cand $real" | grep -qi "beta"; then
+              continue
+            fi
+            bver=$("$real/Contents/Developer/usr/bin/xcodebuild" -version 2>/dev/null | awk '/Build version/{print $3}')
+            if echo "$bver" | grep -qE '^[0-9]+[A-Z]5[0-9]{3}[a-z]$'; then
+              continue
+            fi
+            XCODE="$real"
+            break
+          done
+          if [ -z "$XCODE" ]; then ls -la /Applications/Xcode*.app; echo "no non-beta Xcode 27 on this runner" >&2; exit 1; fi
+          echo "Selected stable Xcode: $XCODE"
+          sudo xcode-select -s "$XCODE/Contents/Developer"
+          xcodebuild -version
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install JS deps
+        run: npm ci
+
+      - name: Capacitor sync iOS (pod install + copy web assets)
+        run: npx cap sync ios
+
+      - name: Write App Store Connect API key
+        env:
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          mkdir -p ~/.appstoreconnect/private_keys
+          printf '%s' "$ASC_KEY_P8" > "$RUNNER_TEMP/AuthKey.p8"
+
+      - name: Compile check (no signing — verifies code + scheme)
+        run: |
+          xcodebuild -workspace "$WORKSPACE" -scheme "$SCHEME" \
+            -configuration Release -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            clean build
+
+      # Archived unsigned: signing the archive made Xcode create a new "Apple
+      # Development" certificate on every fresh runner, and run 16 hit the
+      # account's certificate limit. The export steps below sign for the App
+      # Store with the cloud-managed distribution certificate instead.
+      - name: Archive (unsigned)
+        if: ${{ env.HAS_ASC != '' }}
+        run: |
+          xcodebuild -workspace "$WORKSPACE" -scheme "$SCHEME" \
+            -configuration Release -sdk iphoneos \
+            -archivePath "$RUNNER_TEMP/App.xcarchive" \
+            DEVELOPMENT_TEAM="$TEAM_ID" \
+            CODE_SIGN_STYLE=Automatic \
+            CODE_SIGNING_ALLOWED=NO \
+            CURRENT_PROJECT_VERSION="${{ github.run_number }}" \
+            archive
+
+      - name: Export .ipa
+        if: ${{ env.HAS_ASC != '' }}
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: |
+          xcodebuild -exportArchive \
+            -archivePath "$RUNNER_TEMP/App.xcarchive" \
+            -exportPath "$RUNNER_TEMP/export" \
+            -exportOptionsPlist ios/App/exportOptions.plist \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$RUNNER_TEMP/AuthKey.p8" \
+            -authenticationKeyID "$ASC_KEY_ID" \
+            -authenticationKeyIssuerID "$ASC_ISSUER_ID"
+
+      - name: Upload .ipa artifact
+        if: ${{ env.HAS_ASC != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: nakata-ios-ipa
+          path: ${{ runner.temp }}/export/*.ipa
+          if-no-files-found: error
+
+      # Same archive, uploaded to App Store Connect (app "Nakata", id 6828769384)
+      # where it appears in TestFlight. The build number is the run number, so
+      # every run uploads a new, increasing build.
+      - name: Upload to App Store Connect (TestFlight)
+        if: ${{ env.HAS_ASC != '' }}
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: |
+          xcodebuild -exportArchive \
+            -archivePath "$RUNNER_TEMP/App.xcarchive" \
+            -exportPath "$RUNNER_TEMP/upload" \
+            -exportOptionsPlist ios/App/exportOptions-upload.plist \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$RUNNER_TEMP/AuthKey.p8" \
+            -authenticationKeyID "$ASC_KEY_ID" \
+            -authenticationKeyIssuerID "$ASC_ISSUER_ID"
+
+      # The xcodebuild upload only queues the build. Until it finishes
+      # processing AND is submitted to Beta App Review, it never reaches the
+      # Public Beta group — builds 62–66 all sat in READY_FOR_BETA_SUBMISSION.
+      # Close the loop: wait for VALID, set "What to Test", submit.
+      - name: Submit build to Beta App Review (TestFlight external)
+        if: ${{ env.HAS_ASC != '' }}
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          GH_RUN_NUMBER: ${{ github.run_number }}
+        run: node .github/scripts/tf-submit.js

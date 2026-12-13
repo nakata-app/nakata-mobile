@@ -1,0 +1,487 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover,interactive-widget=resizes-content">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#151515">
+<title>Nakata</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+<header>
+  <button class="icon" id="menuBtn" aria-label="Menü"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M4 7h16M4 12h11M4 17h16"/></svg></button>
+  <button class="title" id="modelBtn"><span id="modelName">Nakata</span><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></button>
+  <button id="agentTaskNotice" type="button" hidden></button>
+  <button class="icon" id="newBtn" aria-label="Yeni sohbet"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button>
+</header>
+
+<main class="view" id="chatView">
+  <div class="voice-minibar" id="voiceMiniBar" hidden>
+    <button type="button" class="voice-mini-open" id="voiceMiniOpen" aria-label="Sesli görüşmeye dön">
+      <span class="voice-mini-dot"></span>
+      <span class="voice-mini-meta"><b id="voiceMiniState">Dinliyorum</b><span id="voiceMiniVoice">Marin</span><span id="voiceMiniTimer">0:00</span></span>
+    </button>
+    <button type="button" class="voice-mini-end" id="voiceMiniEnd">Bitir</button>
+  </div>
+  <div class="scroll" id="chatScroll">
+    <section class="hero" id="hero">
+      <div class="brand">
+        <div class="nk-mascot" id="mascot"></div>
+        <h1 id="heroTitle">Nasıl yardımcı olabilirim?</h1>
+        <p class="hero-desc" id="heroDesc" hidden></p>
+        <div class="hero-starters" id="heroStarters" hidden></div>
+      </div>
+    </section>
+    <div id="thread" hidden></div>
+  </div>
+  <button type="button" class="scroll-down-btn" id="scrollBottomBtn" aria-label="En alta in" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12l7 7 7-7"/></svg></button>
+  <div class="composer-wrap">
+    <div class="slash-menu" id="slashMenu" role="menu" hidden></div>
+    <div class="attach-bar" id="attachBar" hidden></div>
+    <input type="file" id="chatFile" accept="image/*,.txt,.md,.csv,.json,.js,.ts,.py,.html,.css,.yml,.yaml,.log" multiple hidden>
+    <form class="composer" id="composer">
+      <textarea id="prompt" rows="1" placeholder="Nakata'ya yaz" enterkeyhint="send"></textarea>
+      <div class="composer-modes" id="composerModes" hidden>
+        <span class="cmode-chip" id="webModeChip" hidden>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>
+          <span id="webModeLbl">Web araması</span>
+          <button type="button" class="cmode-off" id="webModeOff" aria-label="Web aramasını kapat">×</button>
+        </span>
+        <span class="cmode-chip" id="imgModeChip" hidden>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4.5" width="17" height="15" rx="3"/><circle cx="9" cy="10" r="1.6"/><path d="M20 16l-4.5-4.5L7 19.5"/></svg>
+          <span id="imgModeLbl">Görsel üretimi</span>
+          <button type="button" class="cmode-aspect" id="imgAspectBtn" aria-label="En-boy oranı">3:4</button>
+          <button type="button" class="cmode-off" id="imgModeOff" aria-label="Görsel modunu kapat">×</button>
+        </span>
+      </div>
+      <button type="button" class="attach-btn" id="attachBtn" aria-label="Dosya veya görsel ekle"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button>
+      <div class="composer-chips">
+        <button type="button" class="mchip" id="modelChip" aria-label="Model seç"><span id="modelChipName">Gemini 4 Hydrogen</span><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></button>
+        <button type="button" class="web-chip" id="webChip" aria-label="Web'de ara" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg><span>Web</span></button>
+        <button type="button" class="web-chip" id="imgChip" aria-label="Görsel üret" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4.5" width="17" height="15" rx="3"/><circle cx="9" cy="10" r="1.6"/><path d="M20 16l-4.5-4.5L7 19.5"/></svg><span>Görsel</span></button>
+      </div>
+      <button type="button" class="micbtn" id="micBtn" aria-label="Sesli konuş"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
+      <button type="submit" class="send" id="sendBtn" aria-label="Gönder" disabled><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
+    </form>
+  </div>
+</main>
+
+<div class="scrim" id="scrim"></div>
+
+<aside class="drawer" id="drawer">
+  <div class="dbrand"><img src="mark.svg" alt="" width="30" height="16">Nakata</div>
+  <nav class="nav">
+    <button id="newBtn2"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>Yeni sohbet</button>
+    <button id="botsRow"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="8" width="16" height="11" rx="3"/><path d="M12 8V5M9 13h.01M15 13h.01"/></svg>Botlar</button>
+  </nav>
+  <nav class="nav">
+    <button id="discoverRow"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M15.5 8.5l-2 5-5 2 2-5z"/></svg>Keşfet</button>
+    <button id="agentRow"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>Mac Agent</button>
+    <button id="imagesRow"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4.5" width="17" height="15" rx="3"/><circle cx="9" cy="10" r="1.8"/><path d="M20 16l-4.5-4.5L7 19.5"/></svg>Görsel</button>
+  </nav>
+  <label class="search"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4-4"/></svg><input id="search" placeholder="Sohbetlerde ara" autocomplete="off"></label>
+  <div class="slist" id="slist"></div>
+  <nav class="nav dfoot">
+    <button class="acct" id="accountRow"><span class="avatar-n" id="acctAv">N</span><span class="who"><b id="acctName">Giriş yap</b><span id="acctSub">nakata.app hesabı</span></span></button>
+    <button id="settingsRow"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>Ayarlar</button>
+  </nav>
+</aside>
+
+<div class="sheet" id="modelSheet">
+  <div class="grip"></div>
+  <h2 id="modelSheetTitle">Model</h2>
+  <label class="search msearch" id="modelSearchRow" hidden><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4-4"/></svg><input id="modelSearch" placeholder="Model ara" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+  <div class="sheet-list" id="modelList"></div>
+</div>
+
+<div class="sheet" id="voiceSheet">
+  <div class="grip"></div>
+  <h2>Asistan sesi</h2>
+  <div class="sheet-list" id="voiceList"></div>
+  <button type="button" class="botnew" id="voiceCustomAdd"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>Özel ses ekle</button>
+</div>
+
+<div class="sheet" id="sourcesSheet">
+  <div class="grip"></div>
+  <h2 id="sourcesSheetTitle">Kaynaklar</h2>
+  <div class="src-sheet-queries" id="sourcesSheetQueries" hidden></div>
+  <div class="sheet-list" id="sourcesSheetList"></div>
+</div>
+
+<div class="table-modal" id="tableModal" role="dialog" aria-modal="true" aria-label="Tablo" hidden>
+  <div class="table-modal-panel">
+    <div class="table-modal-head">
+      <div class="md-table-title"><span class="md-table-badge" id="tableModalBadge">TABLO</span><span class="md-table-meta" id="tableModalMeta"></span></div>
+      <div class="md-table-acts">
+        <button type="button" class="md-table-btn" id="tableModalSum" aria-pressed="false" hidden>Σ Özet</button>
+        <button type="button" class="md-table-btn" id="tableModalCopy">Kopyala</button>
+        <button type="button" class="md-table-btn" id="tableModalMd">MD</button>
+        <button type="button" class="md-table-btn" id="tableModalCsv">CSV</button>
+        <button type="button" class="table-modal-close" id="tableModalClose" aria-label="Kapat">×</button>
+      </div>
+    </div>
+    <div class="table-modal-toolbar">
+      <input type="search" class="table-modal-filter" id="tableModalFilter" placeholder="Tabloda filtrele…" aria-label="Tabloda filtrele">
+      <button type="button" class="md-table-btn" id="tableModalBest">En iyisini seç</button>
+    </div>
+    <div class="table-modal-body" id="tableModalBody"></div>
+  </div>
+</div>
+
+<section class="page" id="f-voice">
+  <button class="icon vclose" id="voiceClose" aria-label="Sohbete dön"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 6l-6 6 6 6"/></svg></button>
+  <div class="nk-mascot" id="voiceOrb"></div>
+  <div class="vcontext" id="voiceContext" hidden></div>
+  <div class="vstate" id="voiceState"></div>
+  <div class="vcounter"><span class="vtimer" id="voiceTimer"></span><span class="vfree" id="voiceFree" hidden></span></div>
+  <button type="button" class="vvoice" id="voicePick" aria-label="Asistan sesi">Ses: Marin ▾</button>
+  <button class="vend" id="voiceEnd">Görüşmeyi bitir</button>
+</section>
+
+<section class="page" id="f-welcome">
+  <div class="scroll"><div class="form welcome">
+    <div class="nk-mascot" id="welcomeOrb"></div>
+    <h1>Nakata'ya hoş geldin</h1>
+    <div class="hint">Hemen yazmaya başlayabilirsin. İstersen hazır bir botla başla.</div>
+    <div class="tpls" id="welcomeTpls"></div>
+    <button class="primary" id="welcomeGo">Başla</button>
+  </div></div>
+</section>
+
+<div class="sheet" id="botSheet">
+  <div class="grip"></div>
+  <h2>Bot seç</h2>
+  <div class="sheet-list" id="botList"></div>
+  <button class="botnew" id="botNew"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>Yeni bot</button>
+</div>
+
+<section class="page" id="f-botform">
+  <header>
+    <button class="icon fclose" aria-label="Kapat"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 6l-6 6 6 6"/></svg></button>
+    <div class="title" id="botFormTitle">Yeni bot</div>
+    <button class="pagebtn" id="botSave">Kaydet</button>
+  </header>
+  <div class="scroll"><div class="form">
+    <label for="bf-name">İsim</label>
+    <input id="bf-name" class="field" placeholder="örn. Scout" autocomplete="off" autocapitalize="words">
+    <label for="bf-tagline">Tek satır açıklama <span class="muted">(galeri için)</span></label>
+    <input id="bf-tagline" class="field" placeholder="örn. Kod yazar, hata ayıklar" autocomplete="off" maxlength="80">
+    <label for="bf-category">Kategori</label>
+    <select id="bf-category" class="field"></select>
+    <label for="bf-model">Model <span class="muted">(boşsa varsayılan)</span></label>
+    <input id="bf-model" class="field" placeholder="örn. anthropic/claude-sonnet-4" autocomplete="off" autocapitalize="off" spellcheck="false">
+    <label for="bf-persona">Talimat</label>
+    <textarea id="bf-persona" class="field" rows="7" placeholder="Bu bot kim, nasıl cevap versin?"></textarea>
+    <label for="bf-starters">Başlangıç örnekleri <span class="muted">(satır başı 1 öneri, en fazla 4)</span></label>
+    <textarea id="bf-starters" class="field" rows="3" style="min-height:86px" placeholder="Önemli noktaları özetle&#10;Adım adım plan çıkar"></textarea>
+    <div id="bf-lessons-wrap" hidden>
+      <label>Öğrenilen kurallar</label>
+      <div id="bf-lessons" class="lessons-box"></div>
+    </div>
+    <div id="bf-publish" style="margin-top:22px;border-top:1px solid var(--line);padding-top:16px">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px">
+        <b style="font-size:15px">Galeride yayınla</b>
+        <span id="bf-status" class="statusdot" hidden></span>
+      </div>
+      <div class="hint" style="margin-top:4px">Botunu herkes keşfedebilir ve kart olarak toplayabilir. Yayın öncesi incelenir.</div>
+      <button class="primary" id="bf-pub" style="margin-top:12px">Galeride yayınla</button>
+      <button class="ghost" id="bf-mascot" hidden>AI maskot üret</button>
+      <div class="hint" id="bf-mascot-hint" hidden>İlk maskot ücretsiz, yenileri normal kredi fiyatıyla.</div>
+      <button class="ghost" id="bf-unpub" hidden>Galeriden kaldır</button>
+      <div class="hint err-text" id="bf-puberr" hidden></div>
+    </div>
+    <button class="danger" id="bf-del" hidden>Botu sil</button>
+  </div></div>
+</section>
+
+<section class="page" id="f-discover">
+  <header>
+    <button class="icon fclose" aria-label="Kapat"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 6l-6 6 6 6"/></svg></button>
+    <div class="title">Keşfet</div>
+    <button class="icon" id="disc-mine" aria-label="Botlarım"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21a8 8 0 0 0-16 0"/><circle cx="12" cy="7" r="4"/></svg></button>
+  </header>
+  <div class="disc-top">
+    <label class="disc-search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4-4"/></svg><input id="disc-q" placeholder="Bot ara" autocomplete="off"></label>
+    <div class="disc-tabs"><button class="disc-tab on" data-sort="top">Popüler</button><button class="disc-tab" data-sort="new">Yeni</button><button class="disc-tab" data-sort="deck">Deste</button></div>
+    <div class="disc-cats" id="disc-cats"></div>
+  </div>
+  <div class="scroll"><div class="cards" id="disc-cards"></div></div>
+</section>
+
+<section class="page" id="f-botdetail">
+  <header>
+    <button class="icon fclose" aria-label="Kapat"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 6l-6 6 6 6"/></svg></button>
+    <div class="title">Bot</div>
+    <button class="icon" id="bd-share" aria-label="Paylaş"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12v7a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-7"/><path d="M12 15V3M8 7l4-4 4 4"/></svg></button>
+  </header>
+  <div class="scroll">
+    <div class="bd-head">
+      <div class="nk-mascot" id="bd-orb"></div>
+      <span class="ccat" id="bd-cat"></span>
+      <h1 id="bd-name"></h1>
+      <div class="ctag" id="bd-tag"></div>
+    </div>
+    <div class="bd-stats"><span><b id="bd-chats">0</b> sohbet</span><span><b id="bd-likes">0</b> beğeni</span><span id="bd-rarity"></span></div>
+    <div class="bd-actions">
+      <button class="pillbtn" id="bd-like"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.6l-1-1a5.5 5.5 0 0 0-7.8 7.8l1 1L12 21l7.8-7.6 1-1a5.5 5.5 0 0 0 0-7.8z"/></svg><span>Beğen</span></button>
+      <button class="pillbtn" id="bd-block"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M5.6 5.6l12.8 12.8"/></svg><span>Engelle</span></button>
+      <button class="pillbtn bd-icon-btn" id="bd-report" aria-label="Bildir" title="Bildir"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 22V4h13l-2 4 2 4H4"/></svg></button>
+    </div>
+    <div class="bd-by" id="bd-by"></div>
+    <div style="max-width:640px;margin:0 auto;padding:4px 18px;width:100%"><button class="primary" id="bd-open">Sohbete başla</button></div>
+  </div>
+</section>
+
+<section class="page" id="f-mybots">
+  <header>
+    <button class="icon fclose" aria-label="Kapat"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 6l-6 6 6 6"/></svg></button>
+    <div class="title">Botlarım</div>
+    <span style="width:44px"></span>
+  </header>
+  <div class="scroll"><div class="form" style="gap:0">
+    <div class="earn-row" style="margin-bottom:8px"><span>Kazanılan pay</span><b id="mb-earn">0 kredi</b></div>
+    <div id="mb-list"></div>
+    <div class="note" id="mb-empty" hidden>Henüz bot yayınlamadın.</div>
+    <div id="mb-adminwrap" hidden>
+      <h3 class="sect" style="margin-top:22px;color:var(--muted);font-size:13px">İnceleme kuyruğu</h3>
+      <div id="mb-queue"></div>
+      <div class="note" id="mb-queue-empty" hidden>Kuyruk boş.</div>
+    </div>
+  </div></div>
+</section>
+
+<section class="page" id="f-account">
+  <header>
+    <button class="icon fclose" aria-label="Kapat"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 6l-6 6 6 6"/></svg></button>
+    <div class="title">Hesap</div>
+    <span style="width:44px"></span>
+  </header>
+  <div class="scroll">
+    <div class="form" id="acc-out">
+      <label for="acc-email">E-posta ya da kullanıcı adı</label>
+      <input id="acc-email" class="field" autocomplete="username" autocapitalize="off" spellcheck="false" inputmode="email">
+      <label for="acc-pass">Şifre</label>
+      <input id="acc-pass" class="field" type="password" autocomplete="current-password">
+      <div class="err-text" id="acc-err" hidden></div>
+      <button class="primary" id="acc-login">Giriş yap</button>
+      <a class="ghost" href="https://nakata.app/signup" target="_blank" rel="noopener" id="acc-signup">Hesap oluştur</a>
+    </div>
+    <div class="form" id="acc-in" hidden>
+      <div class="acc-card"><span class="avatar-n" id="acc-av">N</span><div><b id="acc-name"></b><span class="muted" id="acc-credits"></span></div></div>
+      <button class="ghost" id="acc-plans-btn" type="button">Üyelik / Kredi al</button>
+      <button class="ghost" id="acc-agent-btn" type="button">Mac Agent</button>
+      <button class="ghost" id="acc-logout">Çıkış yap</button>
+      <button class="danger" id="acc-delete">Hesabı sil</button>
+      <div class="form" id="acc-del-box" hidden style="padding:8px 0 0">
+        <div class="hint">Hesabın hemen kapatılır, kalan kredilerin dahil tüm verilerin en geç 8 gün içinde silinir. Fikrini değiştirirsen 7 gün içinde support@nakata.app'e yaz, hesabını geri açarız.</div>
+        <label for="acc-del-pass">Onay için şifren</label>
+        <input id="acc-del-pass" class="field" type="password" autocomplete="current-password">
+        <div class="err-text" id="acc-del-err" hidden></div>
+        <button class="danger" id="acc-del-go">Hesabımı kalıcı olarak sil</button>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="page" id="f-agent">
+  <header>
+    <button class="icon fclose" aria-label="Kapat"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 6l-6 6 6 6"/></svg></button>
+    <div class="title">Mac Agent</div>
+    <button class="agent-refresh" id="agentRefreshBtn" type="button">Yenile</button>
+  </header>
+  <div class="scroll"><div class="form">
+    <div id="agentSignedOut">
+      <div class="hint" style="font-size:14.5px">Nakata Desktop üzerindeki Mac’ini telefonundan kontrol etmek ve görev sonuçlarını görmek için nakata.app hesabınla giriş yap.</div>
+      <button class="primary" id="agentSignInBtn" type="button">Giriş yap</button>
+    </div>
+    <div class="agent-box" id="agentControl" hidden>
+      <div class="agent-head-card">
+        <div>
+          <h3 id="agentControlTitle">Nakata ile Mac’i kontrol et</h3>
+          <p class="agent-status" id="agentPairStatus" role="status">Bağlı değil</p>
+        </div>
+        <span class="agent-pill" id="agentPairPill">Bağlı değil</span>
+      </div>
+      <div class="hint" id="agentControlDesc">Nakata Desktop → Hesap → Mobil cihazı eşleştir menüsünden tek kullanımlık kod üret. Kodu buraya gir; Mac üzerinde ayrıca onay gerekir.</div>
+      <div id="agentPairEntry">
+        <label for="agentPairCode">Nakata Desktop tek kullanımlık kodu</label>
+        <input id="agentPairCode" class="field" type="text" inputmode="text" autocomplete="one-time-code" maxlength="19" placeholder="XXXX-XXXX-XXXX-XXXX" autocapitalize="characters" spellcheck="false">
+      </div>
+      <button class="primary" id="agentPairButton" type="button">Bu Mac’e bağlan</button>
+      <div id="agentCommandArea" class="agent-cmd" hidden>
+        <label for="agentCommandPrompt">Mac’te çalıştırılacak görev</label>
+        <div class="agent-chips" id="agentBotChips">
+          <button type="button" class="chip" data-agent-prefix="@Araştır ">@Araştır</button>
+          <button type="button" class="chip" data-agent-prefix="@Denetle ">@Denetle</button>
+          <button type="button" class="chip" data-agent-prefix="@Raporla ">@Raporla</button>
+          <button type="button" class="chip" data-agent-prefix="@Kodu incele ">@Kodu incele</button>
+        </div>
+        <div class="agent-starters" id="agentBotStarters" hidden></div>
+        <textarea id="agentCommandPrompt" class="field" rows="4" maxlength="12000" placeholder="Nakata’nın Mac’inde ne yapmasını istediğini yaz"></textarea>
+        <div class="agent-actions">
+          <button class="primary" id="agentCommandSend" type="button">Mac’e gönder</button>
+          <button class="ghost" id="agentUnpair" type="button">Bağlantıyı kes</button>
+        </div>
+        <details id="agentTaskHistory" open>
+          <summary id="agentTaskHistoryLabel">Son görevler</summary>
+          <p class="agent-status" id="agentTaskHistoryState" role="status"></p>
+          <ul id="agentTasks"></ul>
+        </details>
+        <p class="agent-status" id="agentCommandStatus" role="status"></p>
+        <div class="agent-result-head" id="agentCommandResultHead" hidden>
+          <span class="muted" style="font-size:12px;font-weight:600">Çıktı</span>
+          <div class="agent-result-btns">
+            <button type="button" class="agent-copy" id="agentRetryResult">Tekrar dene</button>
+            <button type="button" class="agent-copy" id="agentCopyResult">Kopyala</button>
+          </div>
+        </div>
+        <pre class="agent-result" id="agentCommandResult" hidden></pre>
+      </div>
+    </div>
+  </div></div>
+</section>
+
+<section class="page" id="f-image">
+  <header>
+    <button class="icon fclose" aria-label="Kapat"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 6l-6 6 6 6"/></svg></button>
+    <div class="title">Görsel</div>
+    <span class="muted" id="img-credits" style="padding:0 12px;font-size:14px"></span>
+  </header>
+  <div class="scroll">
+    <div class="form" id="img-signin">
+      <div class="hint" style="font-size:15px">Görsel üretmek için nakata.app hesabınla giriş yap; kredilerin buradan harcanır. Hesabın veya kredin yoksa kredi paketi alabilirsin.</div>
+      <button class="primary" id="img-login">Giriş yap</button>
+      <button class="ghost" id="img-plans-out" type="button">Üyelik / Kredi paketi al</button>
+    </div>
+    <div class="form" id="img-form" hidden>
+      <textarea id="img-prompt" class="field" rows="4" placeholder="Ne görmek istiyorsun?"></textarea>
+      <label>Model</label>
+      <div class="chips" id="img-model"></div>
+      <label>Referans (isteğe bağlı)</label>
+      <div class="refs" id="img-refs"></div>
+      <input id="img-file" type="file" accept="image/*" multiple hidden>
+      <label>Oran</label>
+      <div class="chips" id="img-aspect"></div>
+      <div class="credits-cta" id="img-credits-cta" hidden>
+        <div class="credits-cta-txt" id="img-credits-cta-text">Görsel üretimi için kredi paketi veya üyelik gerekiyor.</div>
+        <button class="primary" id="img-buy-btn" type="button">Üyelik / Kredi al</button>
+      </div>
+      <button class="primary" id="img-go">Üret</button>
+      <div class="hint" id="img-status"></div>
+      <div class="gens" id="img-results"></div>
+    </div>
+  </div>
+</section>
+
+<section class="page" id="f-settings">
+  <header>
+    <button class="icon fclose" aria-label="Kapat"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 6l-6 6 6 6"/></svg></button>
+    <div class="title">Ayarlar</div>
+    <span style="width:44px"></span>
+  </header>
+  <div class="scroll"><div class="form">
+    <label for="st-lang">Language / Dil</label>
+    <select id="st-lang" class="field"><option value="en">English</option><option value="tr">Türkçe</option></select>
+    <label for="st-theme">Theme / Tema</label>
+    <select id="st-theme" class="field"><option value="dark">Dark</option><option value="light">Light</option><option value="grey">Grey</option></select>
+    <label for="st-provider">Sağlayıcı</label>
+    <select id="st-provider" class="field">
+      <option value="nakata">Nakata (ücretsiz, anahtar gerekmez)</option>
+      <option value="openrouter">OpenRouter (tek anahtar, tüm modeller)</option>
+      <option value="openai">OpenAI</option>
+      <option value="groq">Groq</option>
+      <option value="deepseek">DeepSeek</option>
+      <option value="gemini">Google Gemini</option>
+      <option value="ollama">Ollama Cloud (kendi anahtarın)</option>
+      <option value="custom">Özel adres</option>
+    </select>
+    <div id="st-byok">
+    <label for="st-base">API adresi</label>
+    <input id="st-base" class="field" autocomplete="off" autocapitalize="off" spellcheck="false" inputmode="url">
+    <label for="st-key">API anahtarı</label>
+    <div class="keyrow">
+      <input id="st-key" class="field" type="password" placeholder="sk-..." autocomplete="off" autocapitalize="off" spellcheck="false">
+      <button type="button" id="st-eye" aria-label="Göster"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg></button>
+    </div>
+    <div class="hint">Anahtar yalnız bu cihazda saklanır. <span id="st-getkey"></span></div>
+    <label for="st-model">Model</label>
+    <input id="st-model" class="field" autocomplete="off" autocapitalize="off" spellcheck="false">
+    <div class="hint" id="st-modelhint"></div>
+    </div>
+    <div class="hint" id="st-freehint" hidden>Günde 500 bin tokena kadar ücretsiz. Daha fazlası için kendi anahtarınla bir sağlayıcı seç.</div>
+    <label for="st-voice">Asistan sesi</label>
+    <select id="st-voice" class="field"></select>
+    <div class="hint" id="st-voice-hint">Sesli görüşmede kullanılır.</div>
+    <div class="cv-box" id="cv-box">
+      <div class="cv-head">
+        <b>Eğitilmiş özel sesler</b>
+        <button type="button" class="pagebtn" id="cv-toggle-form" style="height:30px;padding:0 10px;font-size:13px">+ Ekle</button>
+      </div>
+      <div class="cv-list" id="cv-list"></div>
+      <div class="hint" id="cv-empty">Kendi eğittiğin sesi (XTTS / Kokoro / OpenAI uyumlu TTS veya OpenAI özel ses ID) ekleyip sesli görüşmede kullanabilirsin.</div>
+      <div class="cv-form" id="cv-form" hidden>
+        <label for="cv-name">Ses adı</label>
+        <input id="cv-name" class="field" placeholder="örn. Özel Ses" autocomplete="off">
+        <label for="cv-kind">Ses türü</label>
+        <select id="cv-kind" class="field">
+          <option value="custom-tts">Özel TTS Sunucusu (XTTS / OpenAI uyumlu)</option>
+          <option value="gpt-live">OpenAI GPT-Live Özel Ses ID</option>
+        </select>
+        <div id="cv-url-wrap">
+          <label for="cv-url">TTS sunucu adresi</label>
+          <input id="cv-url" class="field" placeholder="https://tts.example.com/v1/audio/speech" autocomplete="off" autocapitalize="off" spellcheck="false" inputmode="url">
+        </div>
+        <label for="cv-voice">Ses ID / Preset</label>
+        <input id="cv-voice" class="field" placeholder="örn. my-voice" autocomplete="off" autocapitalize="off" spellcheck="false">
+        <div id="cv-tok-wrap">
+          <label for="cv-token">Erişim anahtarı (isteğe bağlı)</label>
+          <input id="cv-token" class="field" type="password" placeholder="Bearer token" autocomplete="off" autocapitalize="off" spellcheck="false">
+        </div>
+        <div class="hint err-text" id="cv-err" hidden></div>
+        <div class="cv-actions">
+          <button type="button" id="cv-test">Sesi test et</button>
+          <button type="button" class="pri" id="cv-save">Ekle</button>
+        </div>
+      </div>
+    </div>
+    <div id="st-adult-section">
+      <h3 class="sect">Sansürsüz mod (18+)</h3>
+      <label for="st-adult">18+ onayı</label>
+      <select id="st-adult" class="field"><option value="off">Kapalı</option><option value="on">Açık</option></select>
+      <div class="hint" id="st-adult-hint">Bu özellik için hesabına giriş yapmalısın.</div>
+    </div>
+    <div id="st-memory-section">
+      <h3 class="sect">Hafıza</h3>
+      <label for="st-memory">Sohbetler arası hafıza (Mnemonics)</label>
+      <select id="st-memory" class="field"><option value="on">Açık</option><option value="off">Kapalı</option></select>
+      <div class="hint" id="st-memory-hint">Hesabına giriş yaptığında önemli tercih ve planları sohbetler arasında hatırlar.</div>
+      <button type="button" class="ghost" id="st-memory-clear" style="margin-top:8px" hidden>Kayıtlı hafızayı temizle</button>
+    </div>
+    <h3 class="sect">Kişiselleştirme</h3>
+    <label for="pf-name">Sana nasıl hitap edeyim?</label>
+    <input id="pf-name" class="field" autocomplete="off" placeholder="örn. Alex">
+    <label for="pf-about">Hakkında</label>
+    <textarea id="pf-about" class="field" rows="3" placeholder="Ne iş yaparsın, neyle ilgilenirsin?"></textarea>
+    <label for="pf-style">Nasıl cevap versin?</label>
+    <textarea id="pf-style" class="field" rows="3" placeholder="örn. Kısa ve net, Türkçe, maddeli"></textarea>
+    <button class="primary" id="st-save">Kaydet</button>
+  </div></div>
+</section>
+
+<script src="travel-chat.js?v=20261119-v4"></script>
+<script src="bot-orb.js"></script>
+<script src="js/core.js"></script>
+<script src="js/i18n.js"></script>
+<script src="js/markdown.js"></script>
+<script src="js/settings.js"></script>
+<script src="js/bots.js"></script>
+<script src="js/account.js"></script>
+<script src="js/chat.js"></script>
+<script src="js/voice.js"></script>
+<script src="js/boot.js"></script>
+<script src="mascot-react.js"></script>
+</body>
+</html>
