@@ -23,9 +23,6 @@ const DEFAULT_NAKATA_MODELS = [
   { id:"gemini-4-hydrogen", label:"Gemini 4 Hydrogen", free:true, fallback:true },
   { id:"deepseek-v4.1-flash", label:"DeepSeek V4.1 Flash", free:true },
   { id:"minimax-m2.7", label:"MiniMax M2.7", free:true },
-  { id:"refuseless/glm-5.3-abliterated", label:"GLM 5.3 Abliterated", requiresConsent:true, free:false, credits:1 },
-  { id:"refuseless/glm-5.3-flash-abliterated", label:"GLM 5.3 Flash Abliterated", requiresConsent:true, free:false, credits:1 },
-  { id:"refuseless/deepseek-v4.1-flash-abliterated", label:"DeepSeek V4.1 Flash Abliterated", requiresConsent:true, free:false, credits:1 },
 ];
 /* BYOK settings. The API key belongs in the iOS Keychain, not in localStorage: the key is
    read once at boot into cfgCache so the rest of the app keeps working synchronously. */
@@ -77,34 +74,10 @@ async function loadCfg(){
 function fillProviderUI(p){
   const pr = PROVIDERS[p] || PROVIDERS.custom;
   $("#st-byok").hidden = !!pr.free; $("#st-freehint").hidden = !pr.free;
-  $("#st-adult-section").hidden = false;
   $("#st-base").value = pr.base; $("#st-base").readOnly = (p !== "custom");
   $("#st-model").placeholder = pr.model || "model-adı";
   $("#st-modelhint").textContent = pr.hint || "";
   $("#st-getkey").innerHTML = pr.keyUrl ? `Almak için: <a href="${pr.keyUrl}" target="_blank" rel="noopener">${pr.keyUrl.replace(/^https?:\/\//,"")}</a>` : "";
-}
-let adultConsent = false;
-let adultFeatureEnabled = false;
-let adultConsentBusy = false;
-function paintAdultConsent(){
-  const select = $("#st-adult"), hint = $("#st-adult-hint");
-  select.value = adultConsent ? "on" : "off";
-  select.disabled = !adultFeatureEnabled || !token() || adultConsentBusy;
-  hint.textContent = !adultFeatureEnabled ? tx("Yaş doğrulama yöntemi hukuki açıdan onaylanana kadar 18+ modeller kapalı.")
-    : !token() ? tx("Bu özellik için hesabına giriş yapmalısın.")
-    : adultConsent ? tx("18+ onayı açık. Yetişkinler arasındaki açık cinsel içerik desteklenir; 18 yaş altı kişileri içeren cinsel içerik ve diğer güvenlik sınırları kapalı kalır.")
-    : tx("Sansürsüz modelleri görmek için 18+ onayını aç.");
-}
-async function refreshAdultConsent(){
-  if (!token()) { adultConsent = false; adultFeatureEnabled = false; paintAdultConsent(); return false; }
-  adultConsentBusy = true; paintAdultConsent();
-  const r = await api("/uncensored-consent");
-  const previous = adultConsent, wasEnabled = adultFeatureEnabled;
-  adultFeatureEnabled = !!(r.ok && r.j?.enabled === true);
-  adultConsent = adultFeatureEnabled && r.j?.adult === true;
-  if (adultConsent !== previous || adultFeatureEnabled !== wasEnabled) modelCache = {};
-  adultConsentBusy = false; paintAdultConsent();
-  return adultConsent;
 }
 function isMemoryEnabled(){ return LS.get("nakata_memory_off", false) !== true; }
 function paintMemorySetting(){
@@ -155,21 +128,6 @@ $("#st-memory-clear")?.addEventListener("click", async () => {
     if (btn) btn.disabled = false;
   }
 });
-$("#st-adult").addEventListener("change", async (e) => {
-  const on = e.target.value === "on";
-  if (!token()) { e.target.value = "off"; openAccount(); return; }
-  if (on && !confirm(tx("Bu mod yalnızca 18 yaş ve üzeri yetişkinler içindir. 18 yaşından küçükleri içeren cinsel içerik, gerçek kişilere yönelik cinsel içerik veya zarar, kitle imha silahları ve zararlı yazılım kesinlikle yasaktır. Devam ederek 18 yaşından büyük olduğunu ve koşulları kabul ettiğini onaylıyor musun?"))) {
-    e.target.value = adultConsent ? "on" : "off"; return;
-  }
-  adultConsentBusy = true; paintAdultConsent();
-  const r = await api("/uncensored-consent", { method: "POST", body: { on } });
-  adultConsentBusy = false;
-  if (!r.ok) { paintAdultConsent(); $("#st-adult-hint").textContent = tx("18+ onayı kaydedilemedi. Tekrar dene."); return; }
-  adultConsent = on; modelCache = {};
-  if (!on && String(LS.get("nakata_free_model", "")).startsWith("refuseless/")) { LS.del("nakata_free_model"); LS.del("nakata_free_label"); }
-  paintAdultConsent();
-  haptic();
-});
 $("#st-provider").addEventListener("change", (e) => {
   const p = e.target.value, pr = PROVIDERS[p] || PROVIDERS.custom;
   fillProviderUI(p);
@@ -205,7 +163,7 @@ $("#st-save").addEventListener("click", () => {
 $("#st-lang").addEventListener("change", (e) => { LANG = e.target.value === "tr" ? "tr" : "en"; LS.set("nakata_lang", LANG); i18nApply(); paintVoiceControls(); haptic(); });
 $("#st-theme").addEventListener("change", (e) => { applyTheme(e.target.value); haptic(); });
 
-/* ---- model picker: always shows Free (Gemini 4 Hydrogen main), Abliterated (18+), and any configured BYOK provider ---- */
+/* ---- model picker: always shows Free (Gemini 4 Hydrogen main) and any configured BYOK provider ---- */
 let modelCache = {};   // provider -> [{ id, label, ... }]
 let modelCacheTs = {};
 let nakataDefaultModel = PROVIDERS.nakata.model;
@@ -274,10 +232,9 @@ async function openModelSheet(){
   const cfg = getCfg(), byokCfg = getByokCfg();
   const nakataModels = modelCache.nakata || DEFAULT_NAKATA_MODELS;
   const freeModels = nakataModels.filter((m) => !m.requiresConsent);
-  const adultModels = nakataModels.filter((m) => m.requiresConsent);
   const byokModels = (byokCfg && Array.isArray(modelCache[byokCfg.provider])) ? modelCache[byokCfg.provider] : [];
   $("#modelSheetTitle").textContent = tx("Model seç");
-  $("#modelSearchRow").hidden = (freeModels.length + adultModels.length + byokModels.length) < 10;
+  $("#modelSearchRow").hidden = (freeModels.length + byokModels.length) < 10;
   $("#modelSearch").value = "";
 
   const makeRow = (m, isCurrent, onPick) => {
@@ -286,18 +243,10 @@ async function openModelSheet(){
     const head = el("div"); head.style.cssText = "display:flex;align-items:center;gap:6px;flex-wrap:wrap";
     head.append(el("div", "nm", m.label));
     if (m.main) head.append(el("span", "model-tag", tx("Main")));
-    else if (m.requiresConsent) head.append(el("span", "model-tag adult", "18+"));
     else if (m.unavailable) head.append(el("span", "model-tag warn", tx("Yedek aktif")));
     else if (m.fallback) head.append(el("span", "model-tag", tx("Yedek")));
     meta.append(head);
     if (m.unavailable) meta.append(el("div", "hint", tx("Ana model geçici olarak devre dışı; seçilirse otomatik yedek modele geçer.")));
-    if (m.requiresConsent) {
-      const stateHint = !token() ? tx("Giriş gerekir")
-        : !adultFeatureEnabled ? tx("Sistem onayı bekleniyor")
-        : adultConsent ? tx("18+ aktif")
-        : tx("Dokunarak onayla");
-      meta.append(el("div", "hint", tx(`18+ · ${m.credits || 1} kredi/mesaj`) + " · " + stateHint));
-    }
     const chk = el("span"); chk.innerHTML = ICON_CHECK; chk.firstChild.classList.add("chk");
     main.append(meta, chk.firstChild);
     main.onclick = onPick;
@@ -306,19 +255,6 @@ async function openModelSheet(){
   };
 
   const pickNakataModel = async (m) => {
-    if (m.requiresConsent) {
-      if (!token()) { closeSheet(); openAccount(); return; }
-      if (!adultConsent) {
-        await refreshAdultConsent();
-        if (!adultFeatureEnabled) { closeSheet(); addNote(tx("Sansürsüz modeller şu anda kapalı."), true); return; }
-        if (!adultConsent) {
-          if (!confirm(tx("Bu mod yalnızca 18 yaş ve üzeri yetişkinler içindir. 18 yaşından küçükleri içeren cinsel içerik, gerçek kişilere yönelik cinsel içerik veya zarar, kitle imha silahları ve zararlı yazılım kesinlikle yasaktır. Devam ederek 18 yaşından büyük olduğunu ve koşulları kabul ettiğini onaylıyor musun?"))) return;
-          const r = await api("/uncensored-consent", { method: "POST", body: { on: true } });
-          if (!r.ok) { addNote(tx("18+ onayı kaydedilemedi. Tekrar dene."), true); return; }
-          adultConsent = true; paintAdultConsent();
-        }
-      }
-    }
     if (getCfg().provider !== "nakata") saveCfg({ ...FREE_CFG });
     if (m.main || m.id === nakataDefaultModel) {
       LS.del("nakata_free_model");
@@ -337,9 +273,8 @@ async function openModelSheet(){
     const matches = (m) => !ql || String(m.label || m.id).toLowerCase().includes(ql) || String(m.id).toLowerCase().includes(ql);
     const showByok = byokModels.filter(matches).slice(0, 150);
     const showFree = freeModels.filter(matches);
-    const showAdult = adultModels.filter(matches);
 
-    if (!showByok.length && !showFree.length && !showAdult.length) {
+    if (!showByok.length && !showFree.length) {
       list.append(el("div", "note", tx("Eşleşme yok")));
       return;
     }
@@ -355,12 +290,6 @@ async function openModelSheet(){
     if (showFree.length) {
       list.append(el("div", "sheet-sec", tx("Ücretsiz Modeller · Nakata")));
       for (const m of showFree) {
-        list.append(makeRow(m, curCfg.provider === "nakata" && m.id === curId, () => { void pickNakataModel(m); }));
-      }
-    }
-    if (showAdult.length) {
-      list.append(el("div", "sheet-sec", tx("Abliterated · 18+")));
-      for (const m of showAdult) {
         list.append(makeRow(m, curCfg.provider === "nakata" && m.id === curId, () => { void pickNakataModel(m); }));
       }
     }

@@ -194,7 +194,7 @@ async function syncChatCloud({ uploadOnly = false } = {}) {
     }
   } finally { chatCloudBusy = false; }
 }
-function signOutLocal(){ if (voice) void endVoice(); clearAgentTasks(); LS.set("nakata_token", ""); LS.set("nakata_account", null); account = null; adultConsent = false; adultFeatureEnabled = false; modelCache = {}; paintAdultConsent(); paintAccount(); }
+function signOutLocal(){ if (voice) void endVoice(); clearAgentTasks(); LS.set("nakata_token", ""); LS.set("nakata_account", null); account = null; modelCache = {}; paintAccount(); }
 async function api(path, { method = "GET", body, form, keepalive = false, signal } = {}) {
   const headers = {}, t = token();
   if (t) headers.Authorization = "Bearer " + t;

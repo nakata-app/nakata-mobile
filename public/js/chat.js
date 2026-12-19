@@ -1089,10 +1089,8 @@ const FREE_ERRORS = {
   slow_down: "Biraz hızlı gidiyoruz. Birkaç saniye bekleyip tekrar gönder.",
   free_busy: "Ücretsiz sohbet şu an çok yoğun. Biraz sonra tekrar dene.",
   free_closed: "Ücretsiz sohbet şu an kapalı. Ayarlar'dan kendi anahtarınla devam edebilirsin.",
-  consent_required: "Sansürsüz modeller 18+ onayı gerektiriyor. Uygulamada Ayarlar → Sansürsüz mod (18+) bölümünden açabilirsin.\nUncensored models need the 18+ consent: turn it on in the app under Settings → Uncensored mode (18+).",
   hard_floor: "Bu istek güvenlik sınırları nedeniyle engellendi.",
   provider_budget: "Refuseless sağlayıcı bakiyesi yetersiz; model geçici olarak kullanılamıyor.",
-  uncensored_closed: "Sansürsüz modeller şu anda kapalı.",
   upstream: "Model cevap vermedi. Tekrar dene.",
   no_credits: "Kredin yetmiyor.",
 };
@@ -1252,7 +1250,7 @@ async function send(text, opts = {}){
     ? (() => {
         const wanted = bot?.model?.trim();
         const catalog = modelCache.nakata || DEFAULT_NAKATA_MODELS;
-        const hit = wanted ? catalog.find((m) => m.id === wanted && !m.unavailable && (!m.requiresConsent || adultConsent)) : null;
+        const hit = wanted ? catalog.find((m) => m.id === wanted && !m.unavailable && !m.requiresConsent) : null;
         return hit ? hit.id : (LS.get("nakata_free_model", "") || nakataDefaultModel);
       })()
     : model;
@@ -1309,7 +1307,7 @@ async function send(text, opts = {}){
           // Past the free quota a signed-in user may go on with a gallery bot for credits.
           if (code === "free_limit" && gb && token() && !payBots
               && confirm("Bugünkü ücretsiz mesajların bitti. Bu botla mesaj başı 1 krediyle devam edilsin mi?")) { payBots = true; retry = turnRetry; return; }
-          if (["consent_required", "hard_floor", "provider_budget", "uncensored_closed"].includes(code)) {
+          if (["hard_floor", "provider_budget"].includes(code)) {
             addNote(tx(j.error?.message || FREE_ERRORS[code]), true); return;
           }
           if (FREE_ERRORS[code]) { addNote(FREE_ERRORS[code], true, ["upstream", "free_busy", "slow_down"].includes(code) ? turnRetry : null); return; }
